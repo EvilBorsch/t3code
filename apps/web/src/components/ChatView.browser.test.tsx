@@ -248,8 +248,10 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
           ],
     } satisfies IssueDetail);
   });
+  // Форк по умолчанию включает boring sidebar; бейджи PR здесь — обычного режима.
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: false,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
