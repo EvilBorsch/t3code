@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("ad-hoc signs the whole bundle without hardened runtime by default", async () => {
+it("ad-hoc signs the whole bundle without hardened runtime or an Apple timestamp by default", async () => {
   await signMacosLocal(context);
 
   expect(signApplication).toHaveBeenCalledOnce();
@@ -27,6 +27,7 @@ it("ad-hoc signs the whole bundle without hardened runtime by default", async ()
   expect(options.batchCodesignCalls).toBe(true);
   expect(options.optionsForFile?.(options.app, { platform: "darwin" })).toEqual({
     hardenedRuntime: false,
+    timestamp: "none",
   });
 });
 
