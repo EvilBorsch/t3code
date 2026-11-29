@@ -85,6 +85,7 @@ import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -1725,6 +1726,7 @@ const layerAllToolkitsTest = Layer.mergeAll(
   ),
   NodeServices.layer,
   NodeCrypto.layer,
+  Layer.mock(HostResources.HostResources)({}),
 );
 
 it.effect("shows and runs only visual reply tools for a visual-replies credential", () =>

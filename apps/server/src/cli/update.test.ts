@@ -650,6 +650,7 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
       );
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
   );
@@ -712,9 +713,16 @@ it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
+            // Форк переиспользует закэшированный runtime, только пока его релиз опубликован.
             Layer.succeed(
               HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("unexpected release lookup")),
+              HttpClient.make((request) => {
+                assert.equal(request.url, cliReleaseAssetUrl(targetVersion, "SHA256SUMS"));
+                const file = cliArchiveFileName(targetVersion, "linux-x64");
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response(`${"a".repeat(64)}  ${file}\n`)),
+                );
+              }),
             ),
             Layer.fresh(TestConsole.layer),
           ),
@@ -728,6 +736,7 @@ it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read
       );
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
   );
@@ -865,6 +874,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       ]);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
   );
