@@ -11,6 +11,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ModelManifest from "./ModelManifest.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -325,6 +326,12 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
       Effect.provide(
         ProviderRegistry.layer.pipe(
           Layer.provide(layerDependencies),
+          Layer.provide(
+            Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+              shouldContactProvider: () => Effect.succeed(true),
+              providerDemandChanges: Stream.never,
+            }),
+          ),
           Layer.provide(
             Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
           ),

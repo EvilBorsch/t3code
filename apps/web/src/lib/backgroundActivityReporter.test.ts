@@ -1,5 +1,10 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  WS_METHODS,
+  type ClientActivityReportInput,
+} from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -11,8 +16,21 @@ import { vi } from "vite-plus/test";
 import {
   layer,
   observeBackgroundActivitySubscription,
+  retainBackgroundScope,
   retainedBackgroundScopes,
 } from "./backgroundActivityReporter.ts";
+
+const reports = vi.hoisted(() => [] as Array<ClientActivityReportInput>);
+vi.mock(import("@t3tools/client-runtime/rpc"), async (original) => {
+  const { Effect } = await import("effect");
+  return {
+    ...(await original()),
+    request: ((_method: string, payload: ClientActivityReportInput) =>
+      Effect.sync(() => {
+        reports.push(payload);
+      })) as never,
+  };
+});
 
 describe("wasRecentlyInteracted", () => {
   it.effect("retains an observed subscription until its returned finalizer runs", () =>
@@ -135,5 +153,39 @@ describe("layer", () => {
       yield* TestClock.adjust("25 seconds");
       expect(calls).toBe(2);
     }),
+  );
+
+  it.effect(
+    "reports no provider-status scope until a page retains one, then only that instance",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("environment-provider-demand-test");
+        const instanceId = ProviderInstanceId.make("claude");
+        reports.length = 0;
+        const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<void>) => effect,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.scopes).toEqual([]);
+
+        const release = retainBackgroundScope(environmentId, {
+          type: "provider-status",
+          instanceId,
+        });
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.scopes).toEqual([{ type: "provider-status", instanceId }]);
+
+        release();
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.scopes).toEqual([]);
+      }),
   );
 });

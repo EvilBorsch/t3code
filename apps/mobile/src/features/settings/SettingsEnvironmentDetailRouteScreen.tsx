@@ -3,7 +3,7 @@ import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
@@ -16,7 +16,7 @@ import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeO
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AsyncResult } from "effect/reactivity";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,6 +30,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useProviderStatusDemand } from "./use-provider-status-demand";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
@@ -87,6 +88,23 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const release = releaseCheckValue(releaseCheck);
 
   const connected = environment?.isEnabled === true && environment.connectionState === "connected";
+  useProviderStatusDemand(
+    environmentId,
+    config?.providers.map((provider) => provider.instanceId) ?? [],
+  );
+  const focused = useIsFocused();
+  const checkOnOpen = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const checkedOnOpenRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- открыть экран провайдеров значит явно попросить свежий статус
+  useEffect(() => {
+    if (!focused) {
+      checkedOnOpenRef.current = false;
+      return;
+    }
+    if (!connected || checkedOnOpenRef.current) return;
+    checkedOnOpenRef.current = true;
+    void checkOnOpen({ environmentId, input: {} });
+  }, [focused, connected, environmentId, checkOnOpen]);
   const allowed =
     !AsyncResult.isFailure(sessionResult) && canMaintainEnvironment(session, connected);
   const running = updateState.status === "running";

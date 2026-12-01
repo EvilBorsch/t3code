@@ -1201,6 +1201,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       settings: effectiveConfig,
       cwd: host.paths.cwd,
       environment: processEnvironment,
+      refreshMethodsOnStart: yield* host.shouldRunBackgroundWork({
+        type: "provider-status",
+        instanceId,
+      }),
       onChanged: (authenticated) =>
         confirmedAuthentication
           .set(authenticated)

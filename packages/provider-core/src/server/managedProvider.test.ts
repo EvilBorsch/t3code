@@ -100,6 +100,8 @@ const refreshedSnapshotSecond: ServerProvider = {
 
 function layerProviderHost(input: {
   readonly runBackgroundWork: boolean;
+  /** Спрос на конкретный провайдер; без него scope провайдера следует `runBackgroundWork`. */
+  readonly demand?: ProviderDemand;
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
   readonly awaitServerReady?: Effect.Effect<void>;
 }) {
@@ -120,7 +122,11 @@ function layerProviderHost(input: {
         changes: Stream.empty,
         subscribe: Effect.succeed(Stream.empty),
       },
-      shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
+      shouldRunBackgroundWork: (scope) =>
+        scope.type === "provider-status" && scope.instanceId !== undefined && input.demand
+          ? Ref.get(input.demand.ref)
+          : Effect.succeed(input.runBackgroundWork),
+      ...(input.demand ? { providerDemandChanges: Stream.fromPubSub(input.demand.changes) } : {}),
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
       resolveAttachmentPath: () => null,
       credentials: () => Effect.die("unused"),
@@ -129,6 +135,25 @@ function layerProviderHost(input: {
 }
 
 const layerAlwaysRunTest = layerProviderHost({ runBackgroundWork: true });
+
+interface ProviderDemand {
+  readonly ref: Ref.Ref<boolean>;
+  readonly changes: PubSub.PubSub<ProviderInstanceId>;
+}
+
+const makeProviderDemand = (initial: boolean) =>
+  Effect.all({
+    ref: Ref.make(initial),
+    changes: PubSub.unbounded<ProviderInstanceId>(),
+  });
+
+const setProviderDemand = (demand: ProviderDemand, value: boolean) =>
+  Ref.set(demand.ref, value).pipe(
+    Effect.andThen(
+      value ? PubSub.publish(demand.changes, initialSnapshot.instanceId) : Effect.void,
+    ),
+    Effect.asVoid,
+  );
 
 const enrichedSnapshotSecond: ServerProvider = {
   ...refreshedSnapshotSecond,
@@ -331,7 +356,7 @@ describe("makeManagedServerProvider", () => {
         Effect.provide(
           Layer.mergeAll(
             layerProviderHost({
-              runBackgroundWork: false,
+              runBackgroundWork: true,
               awaitServerReady: Deferred.await(serverReady),
             }),
             TestClock.layer(),
@@ -341,40 +366,182 @@ describe("makeManagedServerProvider", () => {
     }),
   );
 
-  it.effect("skips periodic provider refreshes without foreground provider-status demand", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const checkCalls = yield* Ref.make(0);
-        const initialCheckDone = yield* Deferred.make<void>();
-        yield* makeManagedServerProvider<TestSettings>({
-          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-          getSettings: Effect.succeed({ enabled: true }),
-          streamSettings: Stream.empty,
-          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
-          refreshOnInterval: () => true,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
-            Effect.tap((count) =>
-              count === 1
-                ? Deferred.succeed(initialCheckDone, undefined).pipe(Effect.ignore)
-                : Effect.void,
+  it.effect("skips interval probes when only the generic scope would run", () =>
+    Effect.gen(function* () {
+      const checkCalls = yield* Ref.make(0);
+      const demand = yield* makeProviderDemand(false);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+            refreshOnInterval: () => true,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
+              Effect.as(refreshedSnapshot),
             ),
-            Effect.as(refreshedSnapshot),
+            refreshInterval: "1 second",
+          });
+
+          yield* TestClock.adjust("5 seconds");
+          yield* Effect.yieldNow;
+
+          assert.strictEqual(yield* Ref.get(checkCalls), 0);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(layerProviderHost({ runBackgroundWork: true, demand }), TestClock.layer()),
+        ),
+      );
+    }),
+  );
+
+  it.effect("does not probe at startup without provider demand", () =>
+    Effect.gen(function* () {
+      const checkCalls = yield* Ref.make(0);
+      const demand = yield* makeProviderDemand(false);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
+              Effect.as(refreshedSnapshot),
+            ),
+            refreshInterval: "1 hour",
+          });
+
+          yield* TestClock.adjust("10 seconds");
+
+          assert.strictEqual(yield* Ref.get(checkCalls), 0);
+          assert.deepStrictEqual(yield* provider.getSnapshot, initialSnapshot);
+          assert.isTrue(yield* provider.isAwaitingFirstCheck!);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerProviderHost({ runBackgroundWork: false, demand }),
+            TestClock.layer(),
           ),
-          refreshInterval: "1 second",
-        });
+        ),
+      );
+    }),
+  );
 
-        yield* Deferred.await(initialCheckDone);
-        yield* TestClock.adjust("1 second");
-        yield* Effect.yieldNow;
+  it.effect("probes once demand arrives for an unchecked instance", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const checkCalls = yield* Ref.make(0);
+      const demand = yield* makeProviderDemand(false);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
+              Effect.andThen(Deferred.succeed(checkStarted, undefined)),
+              Effect.as(refreshedSnapshot),
+            ),
+            refreshInterval: "1 hour",
+          });
+          yield* Effect.yieldNow;
+          assert.strictEqual(yield* Ref.get(checkCalls), 0);
 
-        assert.strictEqual(yield* Ref.get(checkCalls), 1);
+          yield* setProviderDemand(demand, true);
+          yield* Deferred.await(checkStarted);
+          yield* Effect.yieldNow;
+
+          assert.strictEqual(yield* Ref.get(checkCalls), 1);
+          assert.deepStrictEqual(yield* provider.getSnapshot, refreshedSnapshot);
+        }),
+      ).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false, demand })));
+    }),
+  );
+
+  it.effect(
+    "defers a settings-change probe until demand and then runs it even when recently checked",
+    () =>
+      Effect.gen(function* () {
+        const settingsRef = yield* Ref.make<TestSettings>({ enabled: true });
+        const settingsChanges = yield* PubSub.unbounded<TestSettings>();
+        const checks = yield* Queue.unbounded<number>();
+        const checkCalls = yield* Ref.make(0);
+        const demand = yield* makeProviderDemand(true);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* makeManagedServerProvider<TestSettings>({
+              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+              getSettings: Ref.get(settingsRef),
+              streamSettings: Stream.fromPubSub(settingsChanges),
+              haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+              initialSnapshot: () => Effect.succeed(initialSnapshot),
+              checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
+                Effect.tap((count) => Queue.offer(checks, count)),
+                Effect.as(refreshedSnapshot),
+              ),
+              refreshInterval: "1 hour",
+            });
+            assert.strictEqual(yield* Queue.take(checks), 1);
+
+            yield* setProviderDemand(demand, false);
+            yield* Ref.set(settingsRef, { enabled: false });
+            yield* PubSub.publish(settingsChanges, { enabled: false });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            assert.strictEqual(yield* Ref.get(checkCalls), 1);
+
+            yield* setProviderDemand(demand, true);
+            assert.strictEqual(yield* Queue.take(checks), 2);
+          }),
+        ).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false, demand })));
       }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(layerProviderHost({ runBackgroundWork: false }), TestClock.layer()),
-      ),
-    ),
+  );
+
+  it.effect(
+    "does not recheck a signed-out instance on unrelated settings changes without demand",
+    () =>
+      Effect.gen(function* () {
+        const settingsChanges = yield* PubSub.unbounded<TestSettings>();
+        const checks = yield* Queue.unbounded<number>();
+        const checkCalls = yield* Ref.make(0);
+        const demand = yield* makeProviderDemand(true);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* makeManagedServerProvider<TestSettings>({
+              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+              getSettings: Effect.succeed({ enabled: true }),
+              streamSettings: Stream.fromPubSub(settingsChanges),
+              haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+              initialSnapshot: () => Effect.succeed(initialSnapshot),
+              checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
+                Effect.tap((count) => Queue.offer(checks, count)),
+                Effect.as<ServerProvider>({
+                  ...refreshedSnapshot,
+                  status: "error",
+                  auth: { status: "unauthenticated" },
+                }),
+              ),
+              refreshInterval: "1 hour",
+            });
+            assert.strictEqual(yield* Queue.take(checks), 1);
+
+            yield* setProviderDemand(demand, false);
+            yield* PubSub.publish(settingsChanges, { enabled: true });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            assert.strictEqual(yield* Ref.get(checkCalls), 1);
+          }),
+        ).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false, demand })));
+      }),
   );
 
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>

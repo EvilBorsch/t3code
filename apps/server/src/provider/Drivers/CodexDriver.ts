@@ -423,7 +423,8 @@ export const CodexDriver: ProviderDriver<
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
-            Effect.andThen(snapshot.refresh),
+            Effect.andThen(host.shouldRunBackgroundWork({ type: "provider-status", instanceId })),
+            Effect.flatMap((inUse) => (inUse ? snapshot.refresh : Effect.void)),
             Effect.ignoreCause({ log: true }),
           ),
         ),

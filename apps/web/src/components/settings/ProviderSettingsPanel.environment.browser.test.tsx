@@ -17,6 +17,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { retainedBackgroundScopes } from "../../lib/backgroundActivityReporter";
 
 const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
@@ -250,6 +251,20 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("opening provider settings checks providers once and declares demand for each shown instance", async () => {
+    await setup();
+    await setProviders([provider()]);
+    {
+      await using _screen = await render(panel());
+      await vi.waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
+      expect(state.refresh).toHaveBeenCalledWith({ environmentId, input: {} });
+      expect(retainedBackgroundScopes(environmentId)).toEqual([
+        { type: "provider-status", instanceId: codexId },
+      ]);
+    }
+    expect(retainedBackgroundScopes(environmentId)).toEqual([]);
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);

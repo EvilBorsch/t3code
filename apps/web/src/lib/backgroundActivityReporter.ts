@@ -27,7 +27,6 @@ const REPORT_INTERVAL_MS = 25_000;
 const REPORT_TIMEOUT_MS = 15_000;
 const LEASE_TTL_MS = 45_000;
 const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
-const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
 interface RetainedScope {
   readonly environmentId: EnvironmentId;
@@ -89,7 +88,7 @@ function createActivityReport(
   lastInteractionAtMs: number,
   observedAtMs: number,
 ): ClientActivityReportInput {
-  const scopes = [...BASELINE_SCOPES];
+  const scopes: Array<BackgroundScope> = [];
   for (const entry of retainedScopes.values()) {
     if (entry.environmentId === environmentId) {
       scopes.push(entry.scope);
@@ -123,7 +122,10 @@ function scopeForSubscription(
   return typeof input.cwd === "string" ? { type: "vcs-status", cwd: input.cwd } : null;
 }
 
-function retainBackgroundScope(environmentId: EnvironmentId, scope: BackgroundScope): () => void {
+export function retainBackgroundScope(
+  environmentId: EnvironmentId,
+  scope: BackgroundScope,
+): () => void {
   const key = stableScopeKey(environmentId, scope);
   const existing = retainedScopes.get(key);
   if (existing) {

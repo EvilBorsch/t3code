@@ -73,6 +73,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
+  /** false откладывает поиск способов входа (он запускает агента) до первого явного обновления. */
+  readonly refreshMethodsOnStart?: boolean;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -408,6 +410,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     credentialBinding: { owner: "provider", key: `acp:${agentKey}` },
     methods,
     ...(options.settings.authMethodId ? { defaultMethodId: options.settings.authMethodId } : {}),
+    ...(options.refreshMethodsOnStart === undefined
+      ? {}
+      : { refreshMethodsOnStart: options.refreshMethodsOnStart }),
     authenticate,
     logout: signOut,
   });

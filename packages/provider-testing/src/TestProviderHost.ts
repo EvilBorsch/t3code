@@ -1,4 +1,8 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ProviderInstanceId,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import {
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
@@ -10,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
@@ -17,6 +22,8 @@ export interface TestProviderHostOptions {
   readonly cwd?: string;
   readonly settings?: ServerSettings;
   readonly runBackgroundWork?: boolean;
+  /** Спрос на каждый провайдер, пока его не поменяет `TestProviderHostDemand.set`. */
+  readonly demand?: boolean;
   readonly compatibility?: ProviderCompatibilityLookup;
 }
 
@@ -25,10 +32,15 @@ export class TestProviderHostSettings extends Context.Service<
   { readonly set: (settings: ServerSettings) => Effect.Effect<void> }
 >()("@t3tools/provider-testing/TestProviderHost/TestProviderHostSettings") {}
 
+export class TestProviderHostDemand extends Context.Service<
+  TestProviderHostDemand,
+  { readonly set: (instanceId: ProviderInstanceId, value: boolean) => Effect.Effect<void> }
+>()("@t3tools/provider-testing/TestProviderHost/TestProviderHostDemand") {}
+
 export const layer = (
   options: TestProviderHostOptions = {},
 ): Layer.Layer<
-  ProviderHost.ProviderHost | TestProviderHostSettings,
+  ProviderHost.ProviderHost | TestProviderHostSettings | TestProviderHostDemand,
   never,
   FileSystem.FileSystem | Path.Path
 > =>
@@ -47,6 +59,9 @@ export const layer = (
       }
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
       const credentials = new Map<string, Uint8Array>();
+      const defaultDemand = options.demand ?? options.runBackgroundWork ?? true;
+      const demand = yield* Ref.make(new Map<ProviderInstanceId, boolean>());
+      const demandChanges = yield* PubSub.unbounded<ProviderInstanceId>();
       const host = ProviderHost.ProviderHost.of({
         compatibility: options.compatibility ?? noCompatibilityPolicy,
         paths: {
@@ -62,9 +77,15 @@ export const layer = (
           changes: Stream.empty,
           subscribe: Effect.succeed(Stream.empty),
         },
-        shouldRunBackgroundWork: Effect.fn("ProviderHost.shouldRunBackgroundWork")(function () {
-          return Effect.succeed(options.runBackgroundWork ?? true);
-        }),
+        shouldRunBackgroundWork: Effect.fn("ProviderHost.shouldRunBackgroundWork")(
+          function* (scope) {
+            if (scope.type !== "provider-status" || scope.instanceId === undefined) {
+              return options.runBackgroundWork ?? true;
+            }
+            return (yield* Ref.get(demand)).get(scope.instanceId) ?? defaultDemand;
+          },
+        ),
+        providerDemandChanges: Stream.fromPubSub(demandChanges),
         resolveAttachmentPath: (attachment) => path.join(attachmentsDir, attachment.id),
         credentials: Effect.fn("ProviderHost.credentials")(function (namespace, bindingId) {
           return Effect.sync(() => {
@@ -81,6 +102,13 @@ export const layer = (
       return Context.make(ProviderHost.ProviderHost, host).pipe(
         Context.add(TestProviderHostSettings, {
           set: (next) => Ref.set(settings, next),
+        }),
+        Context.add(TestProviderHostDemand, {
+          set: (instanceId, value) =>
+            Ref.update(demand, (current) => new Map(current).set(instanceId, value)).pipe(
+              Effect.andThen(value ? PubSub.publish(demandChanges, instanceId) : Effect.void),
+              Effect.asVoid,
+            ),
         }),
       );
     }),

@@ -46,6 +46,28 @@ it.effect("distinguishes pending method discovery from an agent with no sign-in 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("defers sign-in method discovery to the first explicit refresh when asked", () =>
+  Effect.gen(function* () {
+    let discoveries = 0;
+    const controller = yield* ProviderAuthFlow.make({
+      instanceId,
+      credentialBinding: { owner: "provider", key: "shared-agent" },
+      methods: Effect.sync(() => {
+        discoveries++;
+        return [method];
+      }),
+      refreshMethodsOnStart: false,
+      authenticate: () => Effect.void,
+      logout: Effect.void,
+    });
+    yield* Effect.yieldNow;
+    assert.equal(discoveries, 0);
+
+    yield* controller.refreshMethods!;
+    assert.equal(discoveries, 1);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const makeHarness = Effect.gen(function* () {
   const approved = yield* Deferred.make<void>();
   const verified = yield* Deferred.make<void>();

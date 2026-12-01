@@ -236,7 +236,16 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   yield* runtime.auth.controller.subscribe("managed-codex-snapshot").pipe(
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    // Подписка сразу отдаёт текущий idle: без спроса это не повод обращаться к провайдеру.
+    Stream.runForEach((state) =>
+      (state.phase === "idle"
+        ? host.shouldRunBackgroundWork({ type: "provider-status", instanceId })
+        : Effect.succeed(true)
+      ).pipe(
+        Effect.flatMap((inUse) => (inUse ? snapshot.refresh : Effect.void)),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ),
     Effect.forkScoped,
   );
   const resolveRuntime = runtime.auth.controller.withAccess!(runtime.resolve);

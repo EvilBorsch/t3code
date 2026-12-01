@@ -1887,6 +1887,8 @@ export function createServerEnvironmentAtoms<R, E>(
             input.refreshModels ?? false,
             input.modelCatalogOnly ?? false,
             input.limitsOnly ?? false,
+            // Запрос пользователя не должен присоединяться к фоновому обновлению лимитов.
+            input.userInitiated ?? false,
           ]),
       },
     }),

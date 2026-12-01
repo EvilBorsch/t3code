@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -132,6 +133,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
+  // Смену настроек пропустили, пока провайдером не пользовались; проверим при следующем спросе.
+  const recheckOnDemandRef = yield* Ref.make(false);
+  const hasDemand = host.shouldRunBackgroundWork({
+    type: "provider-status",
+    instanceId: initialSnapshot.instanceId,
+  });
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const scope = yield* Effect.scope;
@@ -205,6 +212,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       (currentSnapshot.enabled && currentSnapshot.auth.status === "unauthenticated");
     if (!forceRefresh && !settingsChanged) {
       yield* Ref.set(settingsRef, nextSettings);
+      return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
+    }
+
+    // Без forceRefresh сюда приходит только поток настроек: нет спроса — не обращаемся к провайдеру.
+    if (options?.forceRefresh !== true && !(yield* hasDemand)) {
+      yield* Ref.set(settingsRef, nextSettings);
+      yield* Ref.set(recheckOnDemandRef, true);
       return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
     }
 
@@ -503,12 +517,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ) {
       return false;
     }
-    const instanceId = state.snapshot.instanceId;
-    const [genericDemand, instanceDemand] = yield* Effect.all([
-      host.shouldRunBackgroundWork({ type: "provider-status" }),
-      host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
-    ]);
-    return genericDemand || instanceDemand;
+    return yield* hasDemand;
   });
 
   const getRefreshInterval =
@@ -579,15 +588,36 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ),
   ).pipe(Effect.forkScoped);
 
+  // Read under the lock, so a settings check in flight cannot be overwritten with older settings.
+  const checkOnDemand = refreshSemaphore
+    .withPermits(1)(
+      Effect.gen(function* () {
+        if (!(yield* hasDemand)) return;
+        const { snapshot, checked } = yield* Ref.get(snapshotStateRef);
+        const interval = Duration.fromInputUnsafe(yield* getRefreshInterval);
+        const age = DateTime.toEpochMillis(yield* DateTime.now) - Date.parse(snapshot.checkedAt);
+        const stale = Duration.toMillis(interval) > 0 && age >= Duration.toMillis(interval);
+        if (checked && !stale && !(yield* Ref.get(recheckOnDemandRef))) return;
+        yield* Ref.set(recheckOnDemandRef, false);
+        yield* applySnapshotBase(yield* Ref.get(settingsRef), { forceRefresh: true });
+      }),
+    )
+    .pipe(Effect.ignoreCause({ log: true }));
+
   // Probes spawn provider CLIs; starting them during server startup slows the first client load.
   yield* (host.awaitServerReady ?? Effect.void).pipe(
     Effect.andThen(
-      // Read under the lock, so a settings check in flight cannot be overwritten with older settings.
-      refreshSemaphore.withPermits(1)(
-        Ref.get(settingsRef).pipe(
-          Effect.flatMap((settings) => applySnapshotBase(settings, { forceRefresh: true })),
-        ),
-      ),
+      Effect.gen(function* () {
+        if (host.providerDemandChanges) {
+          yield* host.providerDemandChanges.pipe(
+            Stream.filter((instanceId) => instanceId === initialSnapshot.instanceId),
+            Stream.runForEach(() => checkOnDemand),
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+        }
+        yield* checkOnDemand;
+      }),
     ),
     Effect.ignoreCause({ log: true }),
     Effect.forkScoped,

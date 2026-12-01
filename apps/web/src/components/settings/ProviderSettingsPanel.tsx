@@ -41,7 +41,7 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 
@@ -53,6 +53,7 @@ import {
   useUpdateEnvironmentModelPreferences,
   useToggleEnvironmentModelFavorite,
 } from "../../hooks/useSettings";
+import { useProviderStatusDemand } from "../../hooks/useProviderStatusDemand";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../localApi";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -665,6 +666,19 @@ export function EnvironmentProviderSettings({
     resolvedBackgroundActivity.providerHealthRefreshInterval,
   );
   const defaultProviderHealthRefreshIntervalSeconds = durationToSeconds(providerHealthPreset);
+
+  useProviderStatusDemand(
+    environmentId,
+    serverProviders.map((provider) => provider.instanceId),
+  );
+  const checkedOnOpenRef = useRef<EnvironmentId | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- открыть страницу провайдеров значит явно попросить свежий статус
+  useEffect(() => {
+    if (checkedOnOpenRef.current === environmentId) return;
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return;
+    checkedOnOpenRef.current = environmentId;
+    void refreshServerProviders({ environmentId, input: {} });
+  }, [environmentId, refreshServerProviders]);
 
   const refreshProviders = () => {
     if (refreshingRef.current || !readEnvironmentScope(environmentId, AuthOrchestrationReadScope))

@@ -52,6 +52,8 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import {
   CodexProviderCapabilitiesV2,
   normalizeCodexThreadLoadModelSelection,
@@ -699,6 +701,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly backgroundPolicyLayer?: Layer.Layer<BackgroundPolicy.BackgroundPolicy>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -799,6 +802,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
+          ...(input.backgroundPolicyLayer === undefined ? [] : [input.backgroundPolicyLayer]),
         ),
       ),
     ),
@@ -1250,6 +1254,110 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
           idleTimeoutMs: 60_000,
           eventStreamsEnded,
         }),
+      ),
+    );
+  }),
+);
+
+const layerProviderDemandPolicy = BackgroundPolicy.layer.pipe(
+  Layer.provide(
+    Layer.merge(
+      Layer.mock(HostPowerMonitor.HostPowerMonitor)({
+        snapshot: DateTime.now.pipe(
+          Effect.map((updatedAt) => ({
+            source: "unknown" as const,
+            idle: "unknown" as const,
+            idleSeconds: null,
+            locked: "unknown" as const,
+            suspended: false,
+            onBattery: "unknown" as const,
+            lowPowerMode: "unknown" as const,
+            thermalState: "unknown" as const,
+            stale: true,
+            updatedAt,
+          })),
+        ),
+      }),
+      ServerSettings.layerTest(),
+    ),
+  ),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 an open provider session is provider demand until it closes",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-demand");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        assert.isFalse(yield* policy.shouldContactProvider(modelSelection.instanceId));
+
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.isTrue(yield* policy.shouldContactProvider(modelSelection.instanceId));
+
+        yield* manager.close(providerSessionId);
+        assert.isFalse(yield* policy.shouldContactProvider(modelSelection.instanceId));
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 60_000 }).pipe(
+            Layer.provideMerge(layerProviderDemandPolicy),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 an open that never finishes leaves no provider demand", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const handshakeStarted = yield* Deferred.make<void>();
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const policy = yield* BackgroundPolicy.BackgroundPolicy;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-demand-interrupted");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+
+      const opening = yield* manager
+        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(handshakeStarted);
+      yield* Fiber.interrupt(opening);
+
+      assert.isFalse(yield* policy.shouldContactProvider(modelSelection.instanceId));
+    });
+
+    yield* effect.pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          beforeOpen: () =>
+            Deferred.succeed(handshakeStarted, undefined).pipe(Effect.andThen(Effect.never)),
+          spawnBeforeOpen: true,
+        }).pipe(Layer.provideMerge(layerProviderDemandPolicy)),
       ),
     );
   }),

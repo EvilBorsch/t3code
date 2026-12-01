@@ -29,6 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SecretCheck from "./SecretCheck.ts";
 
@@ -172,7 +173,16 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
 
   const services = yield* Layer.build(
     SecretCheck.layer.pipe(
-      Layer.provideMerge(ProviderRegistry.layer),
+      Layer.provideMerge(
+        ProviderRegistry.layer.pipe(
+          Layer.provide(
+            Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+              shouldContactProvider: () => Effect.succeed(true),
+              providerDemandChanges: Stream.never,
+            }),
+          ),
+        ),
+      ),
       Layer.provide(
         Layer.mergeAll(
           Layer.succeedContext(resolverContext),

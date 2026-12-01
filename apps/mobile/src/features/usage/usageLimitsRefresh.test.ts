@@ -21,10 +21,11 @@ vi.mock("../../state/server", async () => {
           _registry: unknown,
           input: {
             readonly environmentId: string;
-            readonly input?: { readonly limitsOnly?: boolean };
+            readonly input?: { readonly limitsOnly?: boolean; readonly userInitiated?: boolean };
           },
         ) => {
-          expect(input.input).toEqual({ limitsOnly: true });
+          // Экран лимитов открыт пользователем, поэтому сервер обновляет и неиспользуемых провайдеров.
+          expect(input.input).toEqual({ limitsOnly: true, userInitiated: true });
           return Effect.promise(() => state.refresh(input.environmentId)).pipe(
             Effect.flatMap((result) =>
               result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,

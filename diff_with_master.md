@@ -82,10 +82,12 @@ context window. `ChatComposer.tsx` derives the snapshot and passes it to `Compos
 (`activeContextWindow`); the compaction helpers it uses are upstream's `compaction.logic.ts`. There
 is no setting left to bypass.
 
-## 3. Send refuses a logged-out provider
+## 3. Send rechecks a logged-out provider before refusing
 
-`chat/useComposerSend.ts` (`onSend`) refuses to send when the selected provider reports
-`auth.status === "unauthenticated"` (with the server's message), before any side effect.
+`chat/useComposerSend.ts` (`onSend`): when the selected provider's cached status is
+`auth.status === "unauthenticated"`, the send first refreshes that instance (an explicit request,
+see §14) and goes through if the recheck finds it signed in; otherwise it refuses with the server's
+message, before any side effect. Sign in via the CLI, then just send again.
 Upstream only blocks sends for Antigravity and excludes such providers from load balancing.
 (The former Claude probe-cwd patch is absorbed, see below.)
 
@@ -240,15 +242,38 @@ for unsigned mac builds, that ad-hoc signs the bundle. The ad-hoc cdhash changes
 macOS asks once per install; `T3CODE_DESKTOP_LOCAL_SIGN_IDENTITY=<self-signed cert>` gives an
 identity that survives rebuilds.
 
-## 14. Providers refresh when a chat opens
+## 14. Providers are contacted only on demand
 
-`apps/web/src/hooks/useChatProviderRefresh.ts` (wired in `ChatView.tsx`; test
-`useChatProviderRefresh.browser.test.tsx`) and
-`apps/mobile/src/features/threads/use-chat-provider-refresh.ts` (wired in `ThreadRouteScreen.tsx`
-and `NewTaskDraftScreen.tsx`, + test) — once per opened chat, after the environment connects,
-refresh every provider with `refreshModels: true`, so a provider that recovered (logged in,
-updated CLI) becomes selectable without a trip to Settings. Upstream refreshes only the selected
-instance's stale workspace snapshot (web) or on pull-to-refresh in the model picker (mobile).
+**Why.** The user reaches providers only through a VPN; any automatic probe without it risks a ban.
+Upstream probes every enabled provider at server start, every few minutes while any client is in
+the foreground (every client always sends the generic `provider-status` scope), and from several
+watchers. The fork's former chat-open refresh (all providers with `refreshModels`) is gone.
+
+**Rule.** The server contacts a provider instance only when:
+
+1. a provider session for it is live (`ProviderSessionManagerV2` retains it on the session scope;
+   server-started turns — restart recovery, usage-limit resume, idle compaction, scheduled tasks —
+   count as use);
+2. a foreground client shows it: the Providers page (web Settings → Providers, mobile environment
+   detail) retains a per-instance `{type:"provider-status", instanceId}` scope and checks once on
+   open;
+3. the user asks: plain/targeted refresh, `refreshModels`, `reloadSecrets`, updates, auth flows,
+   and `limitsOnly` with `userInitiated` (Usage page, mobile limits view). A send to a cached
+   signed-out provider rechecks it first (§3).
+
+**Where.** `BackgroundPolicy` (`shouldContactProvider`, `retainProviderSession`,
+`providerDemandChanges`) is the single gate; `ProviderHostLive` maps instance-scoped
+`provider-status` to it, the generic scope is always false. `managedProvider` skips the startup,
+interval and settings-change probes without demand and checks once demand appears (never checked,
+stale, or a skipped settings change). `ProviderRegistry` answers workspace scans without demand with
+the folder's last real scan or, failing that, the machine catalog as a complete snapshot, and
+rescans those machine-answered folders once demand appears (`fresh` scans are explicit); it
+refreshes limits only for providers in use unless `userInitiated`, and PATH rebuilds /
+model-manifest changes probe only providers in use. A live session counts as demand even while
+host power rules (locked/low power) pause page-driven polling. Managed Codex's startup `idle`
+auth event refreshes only with demand. The Codex `auth.json` watcher, the
+installed-version refresh (`server.ts`) and ACP sign-in method discovery wait for demand. Usage-limit
+hubs keep polling while any foreground client exists (`shouldRunOpportunisticWork`).
 
 ## 15. Agent tool groups (what T3 adds to agents)
 
@@ -479,7 +504,9 @@ cd apps/web && vp test run \
   src/components/Sidebar.logic.test.ts \
   src/lib/openWorkspaceIntent.test.ts src/lib/runtime.test.ts \
   src/lib/syntaxHighlighting.engine.test.ts --project unit
-cd apps/web && vp test run src/hooks/useChatProviderRefresh.browser.test.tsx \
+cd apps/web && vp test run src/lib/backgroundActivityReporter.test.ts \
+  src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx \
+  src/components/ChatView.signedOutSend.browser.test.tsx \
   src/components/CommandPalette.browser.test.tsx \
   src/components/ChatView.handoffCompaction.browser.test.tsx  # needs Playwright chromium
 cd apps/web && vp run typecheck
@@ -502,7 +529,10 @@ cd packages/provider-core && vp test run src/server
 cd packages/shared && vp test run src/desktopOpenArgs.test.ts src/otelEnvironment.test.ts
 cd apps/desktop && vp test run src/app/DesktopEnvironment.test.ts src/app/DesktopUserData.test.ts \
   src/ipc/methods/window.test.ts
-cd apps/mobile && vp test run --config ../../vite.config.ts --dir . src/features/threads/use-chat-provider-refresh.test.tsx
+cd apps/mobile && vp test run --config ../../vite.config.ts --dir . src/connection/background-activity.test.ts \
+  src/features/usage/usageLimitsRefresh.test.ts
+cd apps/server && vp test run src/background/BackgroundPolicy.test.ts src/provider/ProviderRegistry.test.ts
+cd packages/provider-core && vp test run src/server/managedProvider.test.ts src/server/providerAuthFlow.test.ts
 vp test run scripts/sign-macos-local.test.ts
 
 # manual
@@ -517,10 +547,8 @@ t3 start --no-browser         # explicit server still works
   `unauthenticated` status needs a rule that does not mislabel Bedrock.
 - Claude reroute: process `retracted_message_uuids` (§10).
 - Usage rings on mobile.
-- **Provider refresh cost (§14).** `refreshModels: true` on every chat open forces a manifest
-  refresh and probes every provider, also when a draft turns into a thread on first send. An
-  untargeted refresh without `refreshModels` still refreshes auth and usage; consider that plus a
-  per-environment throttle.
+- **On-demand providers (§14).** A provider whose settings change outside the Providers page (for
+  example in `settings.json`) shows the old status until it is next used or the page is opened.
 - **MCP group filter (§15)** parses `/mcp` POST bodies and does not filter SSE-framed
   `tools/list`; porting it to `McpSchema.EnabledWhen` needs upstream's handler-error tests adjusted.
 - **PR-watch wake text** (`pullRequestWatch.ts`, `PullRequestWatchReactor.ts`) names

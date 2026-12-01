@@ -5,6 +5,7 @@ import {
   type ClientActivityLease,
   type ClientActivityReportInput,
   type HostPowerSnapshot,
+  type ProviderInstanceId,
   type RpcClientId,
 } from "@t3tools/contracts";
 import {
@@ -16,7 +17,10 @@ import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as HostPowerMonitor from "./HostPowerMonitor.ts";
@@ -38,6 +42,17 @@ export class BackgroundPolicy extends Context.Service<
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
+    /** Отмечает провайдер используемым, пока открыт scope вызывающего. */
+    readonly retainProviderSession: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * Можно ли сейчас обращаться к провайдеру: им пользуется живая сессия или его показывает
+     * клиент на переднем плане. Общий scope `provider-status`, который шлёт любой клиент, не считается.
+     */
+    readonly shouldContactProvider: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>;
+    /** Провайдер, которым, возможно, только что начали пользоваться. */
+    readonly providerDemandChanges: Stream.Stream<ProviderInstanceId>;
   }
 >()("t3/background/BackgroundPolicy") {}
 
@@ -198,6 +213,11 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  const providerSessionsRef = yield* Ref.make(new Map<ProviderInstanceId, number>());
+  const providerDemandPubSub = yield* Effect.acquireRelease(
+    PubSub.unbounded<ProviderInstanceId>(),
+    PubSub.shutdown,
+  );
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -234,7 +254,19 @@ export const make = Effect.fn("background.policy.make")(function* () {
       updatedAt: now,
       expiresAt,
     };
-    yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    const previous = yield* Ref.modify(leasesRef, (leases) => [
+      leases.get(leaseKey(lease)),
+      upsertClientActivityLease(leases, lease, now),
+    ]);
+    for (const scope of lease.scopes) {
+      if (
+        scope.type === "provider-status" &&
+        scope.instanceId !== undefined &&
+        (previous === undefined || !leaseHasScope(previous, scope))
+      ) {
+        yield* PubSub.publish(providerDemandPubSub, scope.instanceId);
+      }
+    }
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
@@ -258,6 +290,45 @@ export const make = Effect.fn("background.policy.make")(function* () {
     if (isHostConstrained(current.hostPower, settings)) {
       return false;
     }
+    return current.leases.some((lease) =>
+      leaseMayRunScopedWork(lease, scope, current.updatedAt, settings),
+    );
+  });
+
+  const retainProviderSession: BackgroundPolicy["Service"]["retainProviderSession"] = (
+    instanceId,
+  ) =>
+    Effect.acquireRelease(
+      Ref.modify(providerSessionsRef, (sessions) => {
+        const count = sessions.get(instanceId) ?? 0;
+        return [count, new Map(sessions).set(instanceId, count + 1)];
+      }).pipe(
+        Effect.flatMap((count) =>
+          count === 0 ? PubSub.publish(providerDemandPubSub, instanceId) : Effect.void,
+        ),
+      ),
+      () =>
+        Ref.update(providerSessionsRef, (sessions) => {
+          const next = new Map(sessions);
+          const count = (next.get(instanceId) ?? 0) - 1;
+          if (count > 0) next.set(instanceId, count);
+          else next.delete(instanceId);
+          return next;
+        }),
+    ).pipe(Effect.asVoid);
+
+  const shouldContactProvider: BackgroundPolicy["Service"]["shouldContactProvider"] = Effect.fn(
+    "BackgroundPolicy.shouldContactProvider",
+  )(function* (instanceId) {
+    const [current, settings, sessions] = yield* Effect.all([
+      snapshot,
+      backgroundActivitySettings,
+      Ref.get(providerSessionsRef),
+    ]);
+    // Живая сессия — это работа пользователя (например, с телефона при заблокированном хосте).
+    if ((sessions.get(instanceId) ?? 0) > 0) return true;
+    if (isHostConstrained(current.hostPower, settings)) return false;
+    const scope: BackgroundScope = { type: "provider-status", instanceId };
     return current.leases.some((lease) =>
       leaseMayRunScopedWork(lease, scope, current.updatedAt, settings),
     );
@@ -299,6 +370,9 @@ export const make = Effect.fn("background.policy.make")(function* () {
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
     shouldRunHostWork,
+    retainProviderSession,
+    shouldContactProvider,
+    providerDemandChanges: Stream.fromPubSub(providerDemandPubSub),
   });
 });
 

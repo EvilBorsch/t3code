@@ -32,6 +32,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -130,8 +131,14 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly refreshModelCatalog: Effect.Effect<void>;
 
-    /** Refresh usage limits without login-shell PATH, maintenance, or full health probes. */
-    readonly refreshUsageLimits: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+    /**
+     * Обновляет лимиты без PATH из login shell, обслуживания и полных проверок провайдера.
+     * Без `userInitiated` обновляются только используемые провайдеры.
+     */
+    readonly refreshUsageLimits: (
+      instanceId?: ProviderInstanceId,
+      options?: { readonly userInitiated?: boolean },
+    ) => Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
       instanceId: ProviderInstanceId,
@@ -481,6 +488,9 @@ export const layer = Layer.effect(
     const instanceRegistryMutator =
       yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
     const manifestService = yield* ModelManifest.ModelManifest;
+    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const isInUse = (instance: ProviderInstance) =>
+      backgroundPolicy.shouldContactProvider(instance.instanceId);
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
@@ -574,6 +584,10 @@ export const layer = Layer.effect(
     );
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
+    >(new Map());
+    // Папки, на которые ответили общим каталогом без спроса: при спросе их пересканируем.
+    const machineAnsweredCwdsRef = yield* Ref.make<
+      ReadonlyMap<ProviderInstanceId, ReadonlySet<string>>
     >(new Map());
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
@@ -866,6 +880,18 @@ export const layer = Layer.effect(
       return yield* Deferred.await(claimed.completion);
     });
 
+    // Для автоматических поводов: к провайдеру, которым никто не пользуется, не обращаемся.
+    const refreshInUse = Effect.fn("refreshInUse")(function* () {
+      yield* refreshHostPath;
+      yield* syncLiveSourcesAndContinue;
+      const instances = yield* Effect.filter((yield* Ref.get(liveSubsRef)).values(), isInUse);
+      yield* Effect.forEach(instances, (instance) => refreshOneSource(instance), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+      return yield* Ref.get(providersRef);
+    });
+
     const refresh = Effect.fn("refresh")(function* (provider?: ProviderDriverKind) {
       if (provider === undefined) {
         return yield* refreshAll();
@@ -895,7 +921,7 @@ export const layer = Layer.effect(
     // Only instances whose CLI was not found are rebuilt; installed ones may have live sessions.
     const rebuildMissingAndRefresh = Effect.fn("rebuildMissingAndRefresh")(function* () {
       const instances = yield* instanceRegistry.listInstances;
-      yield* refresh().pipe(Effect.catchCause(recoverRefreshFailure));
+      yield* refreshInUse().pipe(Effect.catchCause(recoverRefreshFailure));
       const missing = yield* Effect.filter(instances, (instance) =>
         Effect.gen(function* () {
           // ACP also reports installed:false for setup states unrelated to executable discovery.
@@ -913,7 +939,7 @@ export const layer = Layer.effect(
       yield* instanceRegistryMutator.rebuild(missing.map((instance) => instance.instanceId));
       // A shared pass already in flight may hold the retired instances, so probe each rebuilt one.
       yield* Effect.forEach(
-        missing,
+        yield* Effect.filter(missing, isInUse),
         (instance) =>
           refreshInstance(instance.instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
         { concurrency: "unbounded", discard: true },
@@ -1283,21 +1309,41 @@ export const layer = Layer.effect(
         return providers;
       }
       const token = yield* Deferred.make<void>();
+      // Сканирование папки запускает провайдер: без спроса и явного fresh отвечаем тем, что уже
+      // знаем, — прежним сканом папки или общим каталогом провайдера.
+      const inUse = input.fresh === true || (yield* isInUse(instance));
+      const answeredFromMachine =
+        (yield* Ref.get(machineAnsweredCwdsRef)).get(input.instanceId)?.has(input.cwd) === true;
+      const keptScan = !inUse && !answeredFromMachine ? scannedFrom : undefined;
+      const scanCwd = inUse
+        ? snapshotForCwd(input.scanCwd ?? input.cwd)
+        : Effect.succeed<ProviderWorkspaceSnapshot>(
+            keptScan
+              ? {
+                  ...provider,
+                  slashCommands: keptScan.slashCommands,
+                  skills: keptScan.skills,
+                  workspaceModels: keptScan.models,
+                  slashCommandsPending: false,
+                }
+              : { ...provider, slashCommandsPending: false },
+          );
       // A machine refresh can change this cwd's snapshot, so the scan publishes against the result.
-      const refreshMachineSnapshot = input.fresh
-        ? (instance.invalidateCaches ?? Effect.void).pipe(
-            Effect.andThen(refreshInstance(input.instanceId)),
-            Effect.andThen(Ref.get(providersRef)),
-            Effect.map((current) =>
-              workspaceSnapshotOf(
-                current.find((candidate) => candidate.instanceId === input.instanceId),
+      const refreshMachineSnapshot =
+        input.fresh && inUse
+          ? (instance.invalidateCaches ?? Effect.void).pipe(
+              Effect.andThen(refreshInstance(input.instanceId)),
+              Effect.andThen(Ref.get(providersRef)),
+              Effect.map((current) =>
+                workspaceSnapshotOf(
+                  current.find((candidate) => candidate.instanceId === input.instanceId),
+                ),
               ),
-            ),
-          )
-        : Effect.succeed(scannedFrom);
+            )
+          : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
         Effect.flatMap((scanBase) =>
-          Effect.map(snapshotForCwd(input.scanCwd ?? input.cwd), (scopedSnapshot) => ({
+          Effect.map(scanCwd, (scopedSnapshot) => ({
             scanBase,
             scopedSnapshot,
           })),
@@ -1342,6 +1388,16 @@ export const layer = Layer.effect(
             }),
           ),
         ),
+        Effect.tap(() =>
+          keptScan
+            ? Effect.void
+            : Ref.update(machineAnsweredCwdsRef, (answered) => {
+                const cwds = new Set(answered.get(input.instanceId));
+                if (inUse) cwds.delete(input.cwd);
+                else cwds.add(input.cwd);
+                return new Map(answered).set(input.instanceId, cwds);
+              }),
+        ),
         Effect.ensuring(
           Ref.update(workspaceRefreshesRef, (refreshes) => {
             const current = refreshes.get(instance);
@@ -1385,6 +1441,16 @@ export const layer = Layer.effect(
         Effect.ignoreCause({ log: true }),
       ),
     ).pipe(Effect.forkScoped);
+    yield* Stream.runForEach(backgroundPolicy.providerDemandChanges, (instanceId) =>
+      Effect.gen(function* () {
+        const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
+        const cwds = (yield* Ref.get(machineAnsweredCwdsRef)).get(instanceId);
+        if (!instance || !cwds) return;
+        yield* Effect.forEach(cwds, (cwd) => Queue.offer(workspaceRescans, { instance, cwd }), {
+          discard: true,
+        });
+      }),
+    ).pipe(Effect.forkScoped);
 
     const runtimeModeLimits = Effect.fn("ProviderRegistry.runtimeModeLimits")(function* (input: {
       readonly instanceId: ProviderInstanceId;
@@ -1426,13 +1492,11 @@ export const layer = Layer.effect(
 
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
-      // The first pass can be one that started before the fetch, so allow one more.
-      for (let pass = 0; pass < 2; pass++) {
-        if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;
-        // A new model usually ships with the CLI release that supports it.
-        yield* latestVersions.invalidateAll;
-        yield* refreshAll();
-      }
+      if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;
+      // A new model usually ships with the CLI release that supports it.
+      yield* latestVersions.invalidateAll;
+      yield* refreshInUse();
+      yield* Ref.set(probedManifestUpdatedAt, updatedAt);
     });
 
     const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (instance: ProviderInstance) {
@@ -1511,15 +1575,22 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
+      options?: { readonly userInitiated?: boolean },
     ) {
-      if (instanceId === undefined) {
+      const userInitiated = options?.userInitiated === true;
+      if (instanceId === undefined && userInitiated) {
         yield* refreshAllUsageLimits();
         return;
       }
       yield* syncLiveSourcesAndContinue;
-      const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-      if (!instance) return;
-      yield* refreshOneUsage(instance);
+      const candidates = [...(yield* Ref.get(liveSubsRef)).values()].filter(
+        (instance) => instanceId === undefined || instance.instanceId === instanceId,
+      );
+      yield* Effect.forEach(
+        userInitiated ? candidates : yield* Effect.filter(candidates, isInUse),
+        (instance) => refreshOneUsage(instance),
+        { concurrency: "unbounded", discard: true },
+      );
     });
 
     return {
@@ -1544,8 +1615,8 @@ export const layer = Layer.effect(
         Effect.catchCause(recoverRefreshFailure),
         Effect.asVoid,
       ),
-      refreshUsageLimits: (instanceId?: ProviderInstanceId) =>
-        refreshUsageLimits(instanceId).pipe(
+      refreshUsageLimits: (instanceId, options) =>
+        refreshUsageLimits(instanceId, options).pipe(
           Effect.catchCause(recoverRefreshFailure),
           Effect.asVoid,
         ),

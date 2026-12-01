@@ -40,6 +40,8 @@ import {
   type ServerProviderUpdateState,
   type ServerProviderVersionAdvisoryStatus,
   type ServerSettings as ContractServerSettings,
+  isProviderWorkspaceSnapshotCurrent,
+  isProviderWorkspaceSnapshotPending,
 } from "@t3tools/contracts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -161,7 +163,19 @@ const layerBackgroundPolicyAlwaysRun = Layer.mock(BackgroundPolicy.BackgroundPol
   }),
   shouldRunScopeWork: () => Effect.succeed(true),
   shouldRunOpportunisticWork: Effect.succeed(true),
+  shouldContactProvider: () => Effect.succeed(true),
+  providerDemandChanges: Stream.never,
 });
+
+const layerBackgroundPolicyInUse = (
+  inUse: ReadonlySet<ProviderInstanceId>,
+  demandChanges?: PubSub.PubSub<ProviderInstanceId>,
+) =>
+  Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+    shouldRunOpportunisticWork: Effect.succeed(true),
+    shouldContactProvider: (instanceId) => Effect.succeed(inUse.has(instanceId)),
+    providerDemandChanges: demandChanges ? Stream.fromPubSub(demandChanges) : Stream.never,
+  });
 
 const makeWorkspaceRescanHarness = Effect.gen(function* () {
   const instanceId = ProviderInstanceId.make("claude");
@@ -227,6 +241,7 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
   const services = yield* Layer.build(
     ProviderRegistry.layer.pipe(
+      Layer.provide(layerBackgroundPolicyAlwaysRun),
       Layer.provide(layerUnusedMutator),
       Layer.provideMerge(
         Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
@@ -551,6 +566,7 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
   yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
   return yield* Layer.build(
     ProviderRegistry.layer.pipe(
+      Layer.provide(layerBackgroundPolicyAlwaysRun),
       Layer.provide(layerUnusedMutator),
       Layer.provideMerge(layerInstanceRegistry),
       Layer.provideMerge(
@@ -1833,6 +1849,7 @@ it.layer(
               }).pipe(
                 Effect.provide(
                   ProviderRegistry.layer.pipe(
+                    Layer.provide(layerBackgroundPolicyAlwaysRun),
                     Layer.provide(layerInstanceRegistry),
                     Layer.provide(layerUnusedMutator),
                   ),
@@ -1998,6 +2015,7 @@ it.layer(
         }).pipe(
           Effect.provide(
             ProviderRegistry.layer.pipe(
+              Layer.provide(layerBackgroundPolicyAlwaysRun),
               Layer.provide(
                 Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, built.registry),
               ),
@@ -2163,6 +2181,7 @@ it.layer(
             }).pipe(
               Effect.provide(
                 ProviderRegistry.layer.pipe(
+                  Layer.provide(layerBackgroundPolicyAlwaysRun),
                   Layer.provide(layerInstanceRegistry),
                   Layer.provide(layerUnusedMutator),
                 ),
@@ -2241,6 +2260,7 @@ it.layer(
             }).pipe(
               Effect.provide(
                 ProviderRegistry.layer.pipe(
+                  Layer.provide(layerBackgroundPolicyAlwaysRun),
                   Layer.provide(layerInstanceRegistry),
                   Layer.provide(layerUnusedMutator),
                 ),
@@ -2701,6 +2721,7 @@ it.layer(
         }).pipe(
           Effect.provide(
             ProviderRegistry.layer.pipe(
+              Layer.provide(layerBackgroundPolicyAlwaysRun),
               Layer.provideMerge(layerInstanceRegistry),
               Layer.provideMerge(layerModelManifest),
               Layer.provideMerge(layerLatestVersions),
@@ -2782,6 +2803,7 @@ it.layer(
           yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
           const runtimeServices = yield* Layer.build(
             ProviderRegistry.layer.pipe(
+              Layer.provide(layerBackgroundPolicyAlwaysRun),
               Layer.provide(layerUnusedMutator),
               Layer.provideMerge(layerInstanceRegistry),
               Layer.provideMerge(
@@ -2887,6 +2909,7 @@ it.layer(
           const registry = yield* ProviderRegistry.ProviderRegistry.pipe(
             Effect.provide(
               ProviderRegistry.layer.pipe(
+                Layer.provide(layerBackgroundPolicyAlwaysRun),
                 Layer.provide(
                   Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({
                     rebuild: (ids) => Effect.sync(() => void rebuilt.push(ids)),
@@ -2972,6 +2995,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const services = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(
               Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
@@ -3246,6 +3270,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(layerInstanceRegistry),
             Layer.provideMerge(
@@ -3343,6 +3368,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(layerInstanceRegistry),
             Layer.provideMerge(
@@ -3471,6 +3497,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(layerInstanceRegistry),
             Layer.provideMerge(
@@ -3581,6 +3608,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(instanceRegistryLayer),
             Layer.provideMerge(
@@ -3694,6 +3722,7 @@ it.layer(
           yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
           const runtimeServices = yield* Layer.build(
             ProviderRegistry.layer.pipe(
+              Layer.provide(layerBackgroundPolicyAlwaysRun),
               Layer.provide(layerUnusedMutator),
               Layer.provideMerge(instanceRegistryLayer),
               Layer.provideMerge(
@@ -3823,6 +3852,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(instanceRegistryLayer),
             Layer.provideMerge(
@@ -3949,6 +3979,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(layerInstanceRegistry),
             Layer.provideMerge(
@@ -4076,6 +4107,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(layerInstanceRegistry),
             Layer.provideMerge(
@@ -4240,6 +4272,7 @@ it.layer(
           yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
           const runtimeServices = yield* Layer.build(
             ProviderRegistry.layer.pipe(
+              Layer.provide(layerBackgroundPolicyAlwaysRun),
               Layer.provide(layerUnusedMutator),
               Layer.provideMerge(layerInstanceRegistry),
               Layer.provideMerge(
@@ -4344,6 +4377,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(layerInstanceRegistry),
             Layer.provideMerge(
@@ -4466,6 +4500,7 @@ it.layer(
         const scope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const layerProviderRegistry = ProviderRegistry.layer.pipe(
+          Layer.provide(layerBackgroundPolicyAlwaysRun),
           Layer.provideMerge(
             ProviderInstanceRegistryHydration.layer.pipe(
               Layer.provide(
@@ -4592,6 +4627,7 @@ it.layer(
         const scope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const layerProviderRegistry = ProviderRegistry.layer.pipe(
+          Layer.provide(layerBackgroundPolicyAlwaysRun),
           Layer.provideMerge(
             ProviderInstanceRegistryHydration.layer.pipe(
               Layer.provide(
@@ -5340,6 +5376,266 @@ it.layer(
           }),
         ),
       ),
+    );
+  });
+
+  describe("provider demand", () => {
+    const makeDemandInstance = (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly refreshes: Ref.Ref<ReadonlyArray<ProviderInstanceId>>;
+      readonly scans: Ref.Ref<ReadonlyArray<string>>;
+    }): ProviderInstance => {
+      const driver = ProviderDriverKind.make("codex");
+      const provider = {
+        instanceId: input.instanceId,
+        driver,
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-06-10T00:00:00.000Z",
+        version: "1.0.0",
+        models: [],
+        slashCommands: [{ name: "review", description: "Review the diff" }],
+        skills: [{ name: "machine-skill", path: "/home/skills/machine/SKILL.md", enabled: true }],
+      } as const satisfies ServerProvider;
+      const record = Ref.update(input.refreshes, (all) => [...all, input.instanceId]);
+      return {
+        instanceId: input.instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: `codex:${input.instanceId}` },
+        displayName: undefined,
+        enabled: true,
+        snapshot: {
+          resolveMaintenance: () =>
+            Effect.succeed(
+              makeManualOnlyProviderMaintenanceCapabilities({
+                provider: driver,
+                packageName: null,
+              }),
+            ),
+          getSnapshot: Effect.succeed(provider),
+          refresh: record.pipe(Effect.as(provider)),
+          refreshUsage: record,
+          streamChanges: Stream.empty,
+          applyUsageLimits: () => Effect.void,
+        },
+        snapshotForCwd: (directory) =>
+          Ref.update(input.scans, (all) => [...all, directory]).pipe(
+            Effect.as({
+              ...provider,
+              skills: [{ name: "project-skill", path: `${directory}/SKILL.md`, enabled: true }],
+            }),
+          ),
+        orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        textGeneration: {} as ProviderInstance["textGeneration"],
+      };
+    };
+
+    const buildDemandRegistry = Effect.fnUntraced(function* (
+      instances: ReadonlyArray<ProviderInstance>,
+      inUse: ReadonlySet<ProviderInstanceId>,
+      demandChanges?: PubSub.PubSub<ProviderInstanceId>,
+    ) {
+      const scope = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+      const services = yield* Layer.build(
+        ProviderRegistry.layer.pipe(
+          Layer.provide(layerUnusedMutator),
+          Layer.provide(layerBackgroundPolicyInUse(inUse, demandChanges)),
+          Layer.provideMerge(
+            Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+              getInstance: (requestedId) =>
+                Effect.succeed(instances.find((instance) => instance.instanceId === requestedId)),
+              listInstances: Effect.succeed(instances),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            }),
+          ),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-demand-" }),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ).pipe(Scope.provide(scope));
+      return yield* ProviderRegistry.ProviderRegistry.pipe(Effect.provide(services));
+    });
+
+    it.effect(
+      "a workspace snapshot without provider demand is the complete machine catalog and spawns nothing",
+      () =>
+        Effect.gen(function* () {
+          const instanceId = ProviderInstanceId.make("codex");
+          const refreshes = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+          const scans = yield* Ref.make<ReadonlyArray<string>>([]);
+          const registry = yield* buildDemandRegistry(
+            [makeDemandInstance({ instanceId, refreshes, scans })],
+            new Set(),
+          );
+
+          const providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/repo" });
+
+          assert.deepStrictEqual(yield* Ref.get(scans), []);
+          const snapshot = providers[0]?.workspaceSnapshots?.find((s) => s.cwd === "/repo");
+          assert.isDefined(snapshot);
+          assert.isFalse(isProviderWorkspaceSnapshotPending(snapshot!));
+          assert.deepStrictEqual(
+            snapshot!.skills.map((skill) => skill.name),
+            ["machine-skill"],
+          );
+          assert.deepStrictEqual(
+            snapshot!.slashCommands.map((command) => command.name),
+            ["review"],
+          );
+        }),
+    );
+
+    it.effect("a workspace snapshot with provider demand scans the folder", () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex");
+        const refreshes = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+        const scans = yield* Ref.make<ReadonlyArray<string>>([]);
+        const registry = yield* buildDemandRegistry(
+          [makeDemandInstance({ instanceId, refreshes, scans })],
+          new Set([instanceId]),
+        );
+
+        const providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/repo" });
+
+        assert.deepStrictEqual(yield* Ref.get(scans), ["/repo"]);
+        assert.deepStrictEqual(
+          providers[0]?.workspaceSnapshots
+            ?.find((s) => s.cwd === "/repo")
+            ?.skills.map((skill) => skill.name),
+          ["project-skill"],
+        );
+      }),
+    );
+
+    it.effect("an explicit fresh workspace scan reaches the provider without demand", () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex");
+        const refreshes = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+        const scans = yield* Ref.make<ReadonlyArray<string>>([]);
+        const registry = yield* buildDemandRegistry(
+          [makeDemandInstance({ instanceId, refreshes, scans })],
+          new Set(),
+        );
+
+        yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/repo", fresh: true });
+
+        assert.deepStrictEqual(yield* Ref.get(scans), ["/repo"]);
+      }),
+    );
+
+    it.effect("a routine request without demand keeps an earlier real scan", () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex");
+        const refreshes = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+        const scans = yield* Ref.make<ReadonlyArray<string>>([]);
+        const inUse = new Set([instanceId]);
+        const registry = yield* buildDemandRegistry(
+          [makeDemandInstance({ instanceId, refreshes, scans })],
+          inUse,
+        );
+        yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/repo" });
+        inUse.delete(instanceId);
+        yield* TestClock.adjust("10 minutes");
+
+        const providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/repo" });
+
+        assert.deepStrictEqual(yield* Ref.get(scans), ["/repo"]);
+        const snapshot = providers[0]?.workspaceSnapshots?.find((s) => s.cwd === "/repo");
+        assert.deepStrictEqual(
+          snapshot?.skills.map((skill) => skill.name),
+          ["project-skill"],
+        );
+        assert.isTrue(
+          isProviderWorkspaceSnapshotCurrent(
+            snapshot!,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          ),
+        );
+      }),
+    );
+
+    it.effect("demand arriving rescans folders answered without demand", () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex");
+        const refreshes = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+        const scans = yield* Ref.make<ReadonlyArray<string>>([]);
+        const inUse = new Set<ProviderInstanceId>();
+        const demandChanges = yield* PubSub.unbounded<ProviderInstanceId>();
+        const registry = yield* buildDemandRegistry(
+          [makeDemandInstance({ instanceId, refreshes, scans })],
+          inUse,
+          demandChanges,
+        );
+        yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/repo" });
+        assert.deepStrictEqual(yield* Ref.get(scans), []);
+        const rescanned = yield* registry.streamChanges.pipe(
+          Stream.filter((providers) =>
+            (providers[0]?.workspaceSnapshots ?? []).some(
+              (s) => s.cwd === "/repo" && s.skills.some((skill) => skill.name === "project-skill"),
+            ),
+          ),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        inUse.add(instanceId);
+        yield* PubSub.publish(demandChanges, instanceId);
+
+        yield* Fiber.join(rescanned);
+        assert.deepStrictEqual(yield* Ref.get(scans), ["/repo"]);
+      }),
+    );
+
+    it.effect("limits-only refresh skips providers not in use unless the user asked", () =>
+      Effect.gen(function* () {
+        const idle = ProviderInstanceId.make("idle");
+        const busy = ProviderInstanceId.make("busy");
+        const refreshes = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+        const scans = yield* Ref.make<ReadonlyArray<string>>([]);
+        const registry = yield* buildDemandRegistry(
+          [
+            makeDemandInstance({ instanceId: idle, refreshes, scans }),
+            makeDemandInstance({ instanceId: busy, refreshes, scans }),
+          ],
+          new Set([busy]),
+        );
+
+        yield* registry.refreshUsageLimits();
+        yield* registry.refreshUsageLimits(idle);
+        assert.deepStrictEqual(yield* Ref.get(refreshes), [busy]);
+
+        yield* Ref.set(refreshes, []);
+        yield* registry.refreshUsageLimits(undefined, { userInitiated: true });
+        assert.sameMembers([...(yield* Ref.get(refreshes))], [idle, busy]);
+      }),
+    );
+
+    it.effect("a PATH change rebuild probes only providers in use", () =>
+      Effect.gen(function* () {
+        const idle = ProviderInstanceId.make("idle");
+        const busy = ProviderInstanceId.make("busy");
+        const refreshes = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+        const scans = yield* Ref.make<ReadonlyArray<string>>([]);
+        const registry = yield* buildDemandRegistry(
+          [
+            makeDemandInstance({ instanceId: idle, refreshes, scans }),
+            makeDemandInstance({ instanceId: busy, refreshes, scans }),
+          ],
+          new Set([busy]),
+        );
+        yield* Ref.set(refreshes, []);
+
+        yield* registry.rebuildMissingAndRefresh;
+
+        assert.deepStrictEqual(yield* Ref.get(refreshes), [busy]);
+      }),
     );
   });
 });

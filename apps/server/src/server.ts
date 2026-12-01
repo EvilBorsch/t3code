@@ -695,6 +695,7 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
     const codex = yield* CodexInstallation.CodexInstallation;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const providers = yield* ProviderRegistry.ProviderRegistry;
+    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     yield* Stream.merge(
       antigravity.changes.pipe(
         Stream.changesWith((a, b) => a.installedVersion === b.installedVersion),
@@ -710,7 +711,14 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
           Effect.flatMap((entries) =>
             Effect.forEach(
               entries.filter((instance) => instance.driverKind === state.driver),
-              (instance) => providers.refreshInstance(instance.instanceId),
+              (instance) =>
+                backgroundPolicy
+                  .shouldContactProvider(instance.instanceId)
+                  .pipe(
+                    Effect.flatMap((inUse) =>
+                      inUse ? providers.refreshInstance(instance.instanceId) : Effect.void,
+                    ),
+                  ),
               { discard: true },
             ),
           ),

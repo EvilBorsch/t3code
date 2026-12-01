@@ -1,5 +1,10 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import {
+  type ClientActivityReportInput,
+  EnvironmentId,
+  ProviderInstanceId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -52,6 +57,7 @@ import { layerReporter } from "./background-activity";
 import {
   onRetainedMobileBackgroundScopesChange,
   observeMobileBackgroundActivitySubscription,
+  retainMobileBackgroundScope,
   retainedMobileBackgroundScopes,
 } from "./background-activity-scopes";
 
@@ -210,6 +216,45 @@ describe("mobile background activity", () => {
       changeAppState("unknown");
       yield* TestClock.adjust("30 seconds");
       expect(calls).toBe(6);
+    }),
+  );
+
+  it.effect("reports no provider-status scope until a screen retains one", () =>
+    Effect.gen(function* () {
+      setup();
+      const environmentId = EnvironmentId.make("environment-provider-demand");
+      const instanceId = ProviderInstanceId.make("claude");
+      const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run: () => Effect.void,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
+        getItem: () => Effect.succeed("device"),
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+
+      yield* Layer.build(
+        layerReporter.pipe(
+          Layer.provide(MobileStorage.layer),
+          Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, secureStorage)),
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)?.scopes).toEqual([]);
+
+      const release = retainMobileBackgroundScope(environmentId, {
+        type: "provider-status",
+        instanceId,
+      });
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)?.scopes).toEqual([{ type: "provider-status", instanceId }]);
+
+      release();
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)?.scopes).toEqual([]);
     }),
   );
 });

@@ -55,7 +55,13 @@ export const layer = Layer.effect(
         changes: serverSettings.streamChanges,
         subscribe: serverSettings.subscribeChanges,
       },
-      shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
+      shouldRunBackgroundWork: Effect.fn("ProviderHost.shouldRunBackgroundWork")(function* (scope) {
+        if (scope.type !== "provider-status")
+          return yield* backgroundPolicy.shouldRunScopeWork(scope);
+        if (scope.instanceId === undefined) return false;
+        return yield* backgroundPolicy.shouldContactProvider(scope.instanceId);
+      }),
+      providerDemandChanges: backgroundPolicy.providerDemandChanges,
       ...Option.match(lifecycleEvents, {
         onNone: () => ({}),
         onSome: (events) => ({ awaitServerReady: events.awaitReady }),

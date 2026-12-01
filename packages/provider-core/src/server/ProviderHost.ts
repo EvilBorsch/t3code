@@ -1,6 +1,7 @@
 import type {
   BackgroundScope,
   ChatAttachment,
+  ProviderInstanceId,
   ServerSettings,
   ServerSettingsError,
 } from "@t3tools/contracts";
@@ -44,7 +45,10 @@ export class ProviderHost extends Context.Service<
       /** Changes buffered from the moment the scoped subscription is acquired. */
       readonly subscribe: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
     };
+    /** Для `provider-status` true бывает только у scope с `instanceId`: к этому провайдеру сейчас можно обращаться. */
     readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
+    /** Провайдер, которым, возможно, только что начали пользоваться. */
+    readonly providerDemandChanges?: Stream.Stream<ProviderInstanceId>;
     /** Completes once server startup finishes; first provider checks wait for it. */
     readonly awaitServerReady?: Effect.Effect<void>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */

@@ -1,14 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   AuthSessionId,
+  ProviderInstanceId,
   RpcClientId,
   type HostPowerSnapshot,
   type ClientActivityReportInput,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -261,4 +265,84 @@ describe("BackgroundPolicy", () => {
       ),
     ),
   );
+
+  describe("provider demand", () => {
+    const claude = ProviderInstanceId.make("claude");
+    const codex = ProviderInstanceId.make("codex");
+
+    it.effect("a generic provider-status lease grants no provider contact", () =>
+      Effect.gen(function* () {
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        yield* policy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          makeReport({ scopes: [{ type: "provider-status" }] }),
+        );
+
+        assert.equal(yield* policy.shouldContactProvider(claude), false);
+      }).pipe(Effect.provide(layerFor(nominalHostPower))),
+    );
+
+    it.effect("a foreground lease naming the instance grants contact and announces it", () =>
+      Effect.gen(function* () {
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        const announced = yield* policy.providerDemandChanges.pipe(
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        yield* policy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          makeReport({ scopes: [{ type: "provider-status", instanceId: claude }] }),
+        );
+
+        assert.equal(yield* policy.shouldContactProvider(claude), true);
+        assert.equal(yield* policy.shouldContactProvider(codex), false);
+        assert.deepStrictEqual(Array.from(yield* Fiber.join(announced)), [claude]);
+      }).pipe(Effect.scoped, Effect.provide(layerFor(nominalHostPower))),
+    );
+
+    it.effect("a live provider session grants contact until its scope closes", () =>
+      Effect.gen(function* () {
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        const announced = yield* policy.providerDemandChanges.pipe(
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        const first = yield* Scope.make();
+        const second = yield* Scope.make();
+        yield* policy.retainProviderSession(claude).pipe(Scope.provide(first));
+        yield* policy.retainProviderSession(claude).pipe(Scope.provide(second));
+        assert.equal(yield* policy.shouldContactProvider(claude), true);
+        assert.deepStrictEqual(Array.from(yield* Fiber.join(announced)), [claude]);
+
+        yield* Scope.close(first, Exit.void);
+        assert.equal(yield* policy.shouldContactProvider(claude), true);
+        yield* Scope.close(second, Exit.void);
+        assert.equal(yield* policy.shouldContactProvider(claude), false);
+      }).pipe(Effect.scoped, Effect.provide(layerFor(nominalHostPower))),
+    );
+
+    it.effect("host constraints withhold page demand but not a live session", () =>
+      Effect.gen(function* () {
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        yield* policy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          makeReport({ scopes: [{ type: "provider-status", instanceId: codex }] }),
+        );
+        yield* policy.retainProviderSession(claude);
+
+        assert.equal(yield* policy.shouldContactProvider(codex), false);
+        assert.equal(yield* policy.shouldContactProvider(claude), true);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerFor({ ...nominalHostPower, locked: "true", stale: false })),
+      ),
+    );
+  });
 });
