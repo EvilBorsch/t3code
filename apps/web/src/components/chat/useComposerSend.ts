@@ -824,16 +824,34 @@ export function useComposerSend(input: ComposerSendInput) {
       (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
     )?.snapshot;
     if (selectedProviderSnapshot?.auth.status === "unauthenticated") {
-      setThreadError(
-        activeThread.id,
-        selectedProviderSnapshot.message ??
-          m(
-            msg("{provider} is not authenticated. Sign in via the CLI and try again.", {
-              provider: selectedProviderSnapshot.displayName,
-            }),
-          ),
-      );
-      return;
+      // Статус мог устареть: вне использования провайдер не перепроверяется, а попытка отправки —
+      // явный запрос. Если пользователь уже вошёл, сообщение уходит без ручного обновления.
+      // Повторный Enter во время перепроверки не должен отправить сообщение дважды.
+      sendInFlightRef.current = true;
+      const recheck = await refreshProviders({
+        environmentId,
+        input: { instanceId: ctxSelectedModelSelection.instanceId },
+      });
+      sendInFlightRef.current = false;
+      const recheckedSnapshot =
+        recheck._tag === "Success"
+          ? recheck.value.providers.find(
+              (provider) => provider.instanceId === ctxSelectedModelSelection.instanceId,
+            )
+          : undefined;
+      if (recheckedSnapshot === undefined || recheckedSnapshot.auth.status === "unauthenticated") {
+        setThreadError(
+          activeThread.id,
+          recheckedSnapshot?.message ??
+            selectedProviderSnapshot.message ??
+            m(
+              msg("{provider} is not authenticated. Sign in via the CLI and try again.", {
+                provider: selectedProviderSnapshot.displayName,
+              }),
+            ),
+        );
+        return;
+      }
     }
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
