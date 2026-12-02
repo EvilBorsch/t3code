@@ -1,5 +1,12 @@
 # T3 Code
 
+## Fork workflow (`EvilBorsch/t3code`)
+
+This repository is the `EvilBorsch/t3code` fork (see [diff_with_master.md](diff_with_master.md) for all fork-specific deltas and invariants, especially §14 on-demand providers and §19 telemetry forbidden).
+
+- **Always land changes on the fork's `main` and publish a release:** whenever you make edits or merge `upstream/main`, finish by merging/committing the verified changes into the fork's `main` branch (`origin/main` on Windows, `fork/main` on macOS — check `git remote -v`) and pushing `main`.
+- **OTA release publishing:** pushing to `main` on `EvilBorsch/t3code` automatically triggers `.github/workflows/fork-desktop-release.yml`, which builds desktop + CLI artifacts and publishes a new `--latest` GitHub release (`v0.1.<10000+run_number>`). The installed T3 Code desktop app updates over the air from these fork releases via the **"Update T3 from fork"** button. If the workflow did not trigger automatically, trigger it with `gh workflow run fork-desktop-release.yml --repo EvilBorsch/t3code --ref main` and report the workflow run URL / status so the user knows when they can update in-app.
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.

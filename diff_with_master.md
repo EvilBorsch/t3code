@@ -8,29 +8,25 @@
 > This file describes the **current** delta only. Features upstream has since absorbed, or that
 > its rewrites made obsolete, are listed once under _Absorbed or obsolete_ so nobody re-adds them.
 
-**Sync status 2026-11-25:** merged `origin/main` at `21a96989b0` (upstream reworked telemetry
-defaults: CI detection, `DO_NOT_TRACK`; the fork's opt-in is re-applied, see §19). Previous sync
-2026-11-23 at `d1a6c35f73` (desktop `0.1.11`, migrations 103–110, Node `26.13.1` per `engines`). Upstream now ships UI i18n (General Translation): fork UI strings go
-through `gt()` / `<T>` / `m(msg())` with keys in every locale catalog (`apps/web/src/i18n/translations`,
-mobile likewise), enforced by `t3code(no-untranslated-copy)` and `vp run i18n:check`. Since 2026-10-29 the
-fork lives on `main` of `EvilBorsch/t3code` (local `main` tracks `fork/main`); the older branches
-`fix-claude-usage-master` and `fix-claude-usage-master-merge-1028` are frozen. Never use GitHub's
-"Sync fork" button: it would discard the fork's commits. The 2026-10-28 merge brought upstream's deletion of `LegacySidebar.tsx` (the `legacySidebarEnabled`
-setting now opens the "boring sidebar" mode of `Sidebar.tsx`), a rewritten composer and design,
-pnpm 12 / vite-plus 1.4 (update the global `vp` with `vp upgrade`), and state migrations 062–072 —
+**Sync status 2026-12-02:** merged `upstream/main` at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP). Previous sync 2026-11-29 at`df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
+defaults: CI detection,`DO_NOT_TRACK`; the fork's opt-in is re-applied, see §19), and
+2026-11-23 at `d1a6c35f73`(desktop`0.1.11`, migrations 103–110, Node `26.13.1`per`engines`). Upstream ships UI i18n (General Translation v12): fork UI strings go
+through ``gt`…` `` / `<T>` / ``msg`…` `` with keys in every locale catalog (`apps/web/src/i18n/translations`,
+mobile likewise), enforced by `t3code(no-untranslated-copy)`and`vp run i18n:check`. Since 2026-10-29 the
+fork lives on `main`of`EvilBorsch/t3code`(local`main`tracks`fork/main`on macOS and`origin/main`on Windows); the older branches`fix-claude-usage-master`and`fix-claude-usage-master-merge-1028`are frozen. Never use GitHub's
+"Sync fork" button: it would discard the fork's commits. The 2026-10-28 merge brought upstream's deletion of`LegacySidebar.tsx`(the`legacySidebarEnabled`setting now opens the "boring sidebar" mode of`Sidebar.tsx`), a rewritten composer and design,
+pnpm 12 / vite-plus 1.4 (update the global `vp`with`vp upgrade`), and state migrations 062–072 —
 063 drops the V1 projections, so a pre-merge build cannot reopen the migrated `statev2.sqlite`.
 Re-check with:
 
 ```bash
-git fetch origin main
-git rev-list --left-right --count origin/main...HEAD
-git diff --stat origin/main...HEAD
+git fetch upstream main
+git rev-list --left-right --count upstream/main...HEAD
+git diff --stat upstream/main...HEAD
 ```
 
-**Upstream merge routine:** on `main`, fetch `fork` and `origin`, fast-forward to `fork/main` if it
-is ahead, `git merge origin/main`, resolve, push `main` to `fork`, then rebuild and reinstall the desktop app (see
-_Building and installing_). On the Windows checkout the remotes are named `origin` (fork) and `upstream`
-(pingdotgg), so there it is `git merge upstream/main` and `git push origin main`. Treat every section below as fork-owned when resolving conflicts:
+**Upstream merge & OTA release routine:** on `main`, fetch the fork remote and upstream, fast-forward to fork `main` if it
+is ahead, merge upstream `main` (`git merge upstream/main` on Windows where `origin` = fork and `upstream` = pingdotgg; `git merge origin/main` on macOS where `fork` = fork and `origin` = pingdotgg), resolve conflicts, verify, and **push to `EvilBorsch/t3code` `main`**. Pushing to `main` automatically runs `.github/workflows/fork-desktop-release.yml`, which builds desktop + CLI artifacts and publishes a new `--latest` GitHub release (`v0.1.<10000+run_number>`) so the installed app can update over the air via **"Update T3 from fork"** (no local rebuild required unless testing locally; if CI didn't trigger, run `gh workflow run fork-desktop-release.yml --repo EvilBorsch/t3code --ref main`). Treat every section below as fork-owned when resolving conflicts:
 never take upstream's side of those files wholesale, and check §19 (telemetry) after every merge. Upstream's lint now rejects off-scale
 Tailwind values and restyled `components/ui` exports (`shadcn/no-arbitrary-values`,
 `shadcn/no-restyle`, `shadcn/no-raw-colors`); run `vp lint` on the fork files after every merge.
