@@ -33,12 +33,20 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import {
+  activateHotBundle,
+  HotBundleFeed,
+  type HotBundleManifest,
+  type StagedHotBundle,
+  stageHotBundleArchive,
+} from "./hotBundleUpdater.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -391,6 +399,8 @@ export const make = Effect.gen(function* () {
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+  const electronApp = yield* Effect.serviceOption(ElectronApp.ElectronApp);
+  const hotBundleFeed = yield* Effect.serviceOption(HotBundleFeed);
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -398,6 +408,8 @@ export const make = Effect.gen(function* () {
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
   const updateFeedKind = yield* Ref.make<"fork" | "mock" | "none">("none");
   const usesForkFeed = Ref.get(updateFeedKind).pipe(Effect.map((kind) => kind === "fork"));
+  const hotBundleOfferRef = yield* Ref.make(Option.none<HotBundleManifest>());
+  const stagedHotBundleRef = yield* Ref.make(Option.none<StagedHotBundle>());
 
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
@@ -587,6 +599,47 @@ export const make = Effect.gen(function* () {
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
+    if (
+      (yield* usesForkFeed) &&
+      Option.isSome(hotBundleFeed) &&
+      hotBundleFeed.value.currentShellAbiHash.length > 0
+    ) {
+      const feed = hotBundleFeed.value;
+      const manifestResult = yield* feed.fetchLatestManifest.pipe(
+        Effect.catchTags({
+          HotBundleError: (error) =>
+            logUpdaterWarning("fork hot-bundle check failed; falling back to native updater", {
+              errorTag: error._tag,
+              operation: error.operation,
+              detail: error.detail,
+            }).pipe(Effect.as(Option.none<HotBundleManifest>())),
+        }),
+      );
+      if (Option.isSome(manifestResult)) {
+        const manifest = manifestResult.value;
+        if (manifest.shellAbiHash === feed.currentShellAbiHash) {
+          if (compareSemverVersions(manifest.version, environment.appVersion) > 0) {
+            yield* Ref.set(hotBundleOfferRef, Option.some(manifest));
+            yield* handleUpdateAvailable({
+              version: manifest.version,
+              ...(manifest.notes !== undefined ? { releaseNotes: manifest.notes } : {}),
+              ...(manifest.publishedAt !== undefined ? { releaseDate: manifest.publishedAt } : {}),
+            });
+            return;
+          }
+          yield* Ref.set(hotBundleOfferRef, Option.none());
+          yield* handleUpdateNotAvailable;
+          return;
+        }
+        yield* logUpdaterInfo("fork hot-bundle ABI mismatch; falling back to native installer", {
+          currentShellAbiHash: feed.currentShellAbiHash,
+          releaseShellAbiHash: manifest.shellAbiHash,
+          version: manifest.version,
+        });
+      }
+      yield* Ref.set(hotBundleOfferRef, Option.none());
+    }
+
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater.checkForUpdates.pipe(
@@ -703,6 +756,26 @@ export const make = Effect.gen(function* () {
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
+      const hotBundleOffer = yield* Ref.get(hotBundleOfferRef);
+      if (Option.isSome(hotBundleOffer) && Option.isSome(hotBundleFeed)) {
+        const offer = hotBundleOffer.value;
+        const context = yield* Effect.context<never>();
+        yield* logUpdaterInfo("downloading fork hot bundle", { version: offer.version });
+        const archiveBytes = yield* hotBundleFeed.value.downloadArchive(offer, (percent) => {
+          void Effect.runPromiseWith(context)(handleDownloadProgress({ percent }));
+        });
+        const staged = yield* stageHotBundleArchive({
+          t3Home: environment.baseDir,
+          manifest: offer,
+          archiveBytes,
+        });
+        yield* Ref.set(stagedHotBundleRef, Option.some(staged));
+        yield* handleUpdateDownloaded({
+          version: staged.version,
+          downloadedFile: staged.mainEntryPath,
+        });
+        return { accepted: true, completed: true };
+      }
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
@@ -711,6 +784,18 @@ export const make = Effect.gen(function* () {
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
+        HotBundleError: Effect.fn("desktop.updates.handleHotBundleDownloadFailure")(
+          function* (error) {
+            yield* updateState((current) =>
+              reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
+            );
+            yield* logUpdaterError(error.message, {
+              errorTag: error._tag,
+              operation: error.operation,
+            });
+            return { accepted: true, completed: false };
+          },
+        ),
         ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.handleDownloadFailure")(
           function* (error) {
             const cause = describeUpdateErrorCause(error.cause);
@@ -954,6 +1039,26 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded" },
           );
+          const stagedHotBundle = yield* Ref.get(stagedHotBundleRef);
+          if (
+            Option.isSome(stagedHotBundle) &&
+            downloadedVersion !== null &&
+            stagedHotBundle.value.version === downloadedVersion
+          ) {
+            yield* activateHotBundle({
+              t3Home: environment.baseDir,
+              staged: stagedHotBundle.value,
+              currentRunningVersion: environment.appVersion,
+            });
+            yield* logUpdaterInfo("activated fork hot bundle; relaunching", {
+              version: stagedHotBundle.value.version,
+            });
+            if (Option.isSome(electronApp)) {
+              yield* electronApp.value.relaunch({});
+              yield* electronApp.value.exit(0);
+            }
+            return { accepted: true, completed: true, failed: false };
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -961,6 +1066,16 @@ export const make = Effect.gen(function* () {
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
+            HotBundleError: Effect.fn("desktop.updates.handleHotBundleInstallFailure")(
+              function* (error) {
+                yield* recoverFailedInstall(error.message);
+                yield* logUpdaterError(error.message, {
+                  errorTag: error._tag,
+                  operation: error.operation,
+                });
+                return { accepted: true, completed: false, failed: true };
+              },
+            ),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);

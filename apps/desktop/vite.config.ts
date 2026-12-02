@@ -1,13 +1,17 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite build config has no Effect runtime.
+import * as NodePath from "node:path";
 
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
+import { computeShellAbiHash } from "../../scripts/lib/hot-bundle-abi.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
+const shellAbiHash = computeShellAbiHash(NodePath.resolve(import.meta.dirname, "../.."));
 const domTests = ["src/preview/PickPreload.test.ts"];
 
 // Install only bundle externals; the server bundle already carries its dependency tree.
@@ -25,6 +29,7 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
     repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
   ),
+  __T3CODE_SHELL_ABI_HASH__: JSON.stringify(shellAbiHash),
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
@@ -133,10 +138,22 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      define: publicConfigDefine,
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
       deps: {
-        neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
+        alwaysBundle: (id) =>
+          !id.startsWith("node:") &&
+          id !== "electron" &&
+          !id.startsWith("electron/") &&
+          id !== "./main.cjs" &&
+          id !== "./compileCache.cjs",
+        neverBundle: (id) =>
+          id === "electron" ||
+          id.startsWith("electron/") ||
+          id === "./main.cjs" ||
+          id === "./compileCache.cjs",
+        onlyBundle: false,
       },
     },
     {

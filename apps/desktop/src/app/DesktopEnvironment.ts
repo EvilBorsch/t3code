@@ -171,9 +171,14 @@ const make = Effect.fn("desktop.environment.make")(function* (
     input.isPackaged && input.platform === "win32"
       ? path.join(input.resourcesPath, "server.asar")
       : appRoot;
+  // Активный hot-бандл подменяет только JS-код сервера, веба и main, оставляя оболочку и ресурсы на месте.
+  const hotBundleDir = input.isPackaged ? Option.getOrNull(config.hotBundleDir) : null;
+  const hotBundleVersion = input.isPackaged ? Option.getOrNull(config.hotBundleVersion) : null;
+  const effectiveAppVersion = hotBundleVersion ?? input.appVersion;
+  const effectiveServerAssetsRoot = hotBundleDir ?? serverRoot;
   const branding = resolveDesktopAppBranding({
     isDevelopment,
-    appVersion: input.appVersion,
+    appVersion: effectiveAppVersion,
   });
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
@@ -200,7 +205,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     processArch: input.processArch,
     isPackaged: input.isPackaged,
     isDevelopment,
-    appVersion: input.appVersion,
+    appVersion: effectiveAppVersion,
     appPath: input.appPath,
     resourcesPath,
     homeDirectory,
@@ -216,8 +221,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
     rootDir,
     appRoot,
     serverRoot,
-    backendEntryPath: path.join(serverRoot, "apps/server/dist/bin.mjs"),
-    clientAssetsDir: path.join(serverRoot, "apps/server/dist/client"),
+    backendEntryPath: path.join(effectiveServerAssetsRoot, "apps/server/dist/bin.mjs"),
+    clientAssetsDir: path.join(effectiveServerAssetsRoot, "apps/server/dist/client"),
     backendCwd: input.isPackaged ? homeDirectory : appRoot,
     preloadPath: path.join(input.dirname, "preload.cjs"),
     previewPickPreloadPath: path.join(input.dirname, "preview-pick-preload.cjs"),
@@ -246,7 +251,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,
     appImagePath: config.appImagePath,
-    defaultDesktopSettings: DesktopAppSettings.resolveDefaultDesktopSettings(input.appVersion),
+    defaultDesktopSettings: DesktopAppSettings.resolveDefaultDesktopSettings(effectiveAppVersion),
     runtimeInfo: resolveDesktopRuntimeInfo({
       platform: input.platform,
       processArch: input.processArch,
@@ -280,6 +285,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     resolveResourcePathCandidates: (fileName) => [
       path.join(input.dirname, "../resources", fileName),
       path.join(input.dirname, "../prod-resources", fileName),
+      path.join(appRoot, "apps/desktop/prod-resources", fileName),
       path.join(resourcesPath, "resources", fileName),
       path.join(resourcesPath, fileName),
     ],

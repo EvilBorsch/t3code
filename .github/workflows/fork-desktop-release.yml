@@ -1,9 +1,15 @@
 name: Fork desktop release
 
+# Собирает полные нативные установщики (Win x64, macOS arm64, Linux arm64) + hot-bundle.
+# Нужен для первоначального перехода старых клиентов и при изменении Electron / нативных зависимостей.
+# Обычные JS-правки публикуются локально за ~40 сек без CI через `node scripts/publish-hot-bundle.ts`.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional explicit semver (e.g. 0.1.10008). Leave blank to auto-increment."
+        required: false
+        default: ""
 
 concurrency:
   group: fork-desktop-release
@@ -28,11 +34,30 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach FETCH_HEAD
       - id: version
-        run: echo "version=0.1.$((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPLICIT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -n "$EXPLICIT_VERSION" ]]; then
+            echo "version=$EXPLICIT_VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          min_patch=$((10000 + GITHUB_RUN_NUMBER))
+          max_patch=$((min_patch - 1))
+          for tag in $(gh release list --limit 25 --json tagName --jq '.[].tagName' 2>/dev/null || true); do
+            if [[ "$tag" =~ ^v0\.1\.([0-9]+)$ ]]; then
+              patch="${BASH_REMATCH[1]}"
+              if (( patch > max_patch )); then
+                max_patch="$patch"
+              fi
+            fi
+          done
+          echo "version=0.1.$((max_patch + 1))" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
-      - name: Build versioned desktop bundle
+      - name: Build versioned desktop bundle and hot-bundle archive
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -42,12 +67,21 @@ jobs:
           if [[ -f "$manifest" ]]; then
             cp "$manifest" apps/server/dist/client/vite-manifest.release.json
           fi
+          node scripts/pack-hot-bundle.ts \
+            --version "$RELEASE_VERSION" \
+            --output-dir release-hot-bundle \
+            --notes "Built from main at ${GITHUB_SHA:0:10}."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: js-bundle
           path: |
             apps/server/dist
             apps/desktop/dist-electron
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hot-bundle
+          path: release-hot-bundle
           if-no-files-found: error
 
   desktop:
@@ -64,26 +98,6 @@ jobs:
               arch: arm64,
               rust: aarch64-apple-darwin,
               resource: darwin-arm64,
-              cli: true,
-            }
-          - {
-              label: macOS x64,
-              runner: macos-26-intel,
-              platform: mac,
-              target: dmg,
-              arch: x64,
-              rust: x86_64-apple-darwin,
-              resource: darwin-x64,
-              cli: false,
-            }
-          - {
-              label: Linux x64,
-              runner: ubuntu-24.04,
-              platform: linux,
-              target: AppImage,
-              arch: x64,
-              rust: x86_64-unknown-linux-gnu,
-              resource: linux-x64,
               cli: true,
             }
           - {
@@ -105,17 +119,6 @@ jobs:
               arch: x64,
               rust: x86_64-pc-windows-msvc,
               resource: win32-x64,
-              cli: true,
-            }
-          - {
-              label: Windows arm64,
-              runner: ubuntu-24.04,
-              verify: windows-11-arm,
-              platform: win,
-              target: nsis,
-              arch: arm64,
-              rust: aarch64-pc-windows-msvc,
-              resource: win32-arm64,
               cli: true,
             }
     uses: ./.github/workflows/release-desktop.yml
@@ -164,6 +167,10 @@ jobs:
         with:
           pattern: cli-*
           merge-multiple: true
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: hot-bundle
           path: release-assets
       - name: Verify and publish platform assets
         env:

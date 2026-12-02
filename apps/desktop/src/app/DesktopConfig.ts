@@ -56,6 +56,8 @@ export const DesktopConfig = Config.all({
     Config.withDefault("http/json"),
   ),
   desktopLauncherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
+  hotBundleDir: trimmedString("T3CODE_HOT_BUNDLE_DIR"),
+  hotBundleVersion: trimmedString("T3CODE_HOT_BUNDLE_VERSION"),
   appImagePath: trimmedString("APPIMAGE"),
   disableAutoUpdate: optionalBoolean("T3CODE_DISABLE_AUTO_UPDATE"),
   mockUpdates: optionalBoolean("T3CODE_DESKTOP_MOCK_UPDATES"),

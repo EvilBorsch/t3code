@@ -2,7 +2,65 @@
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { enablePreparedServerCache } from "../../../scripts/lib/server-compile-cache.ts";
+
+interface NodeModuleInternal {
+  _nodeModulePaths: (from: string) => string[];
+}
+
+function isBarePackageSpecifier(specifier: string): boolean {
+  return (
+    specifier.length > 0 &&
+    !specifier.startsWith(".") &&
+    !specifier.startsWith("/") &&
+    !specifier.startsWith("\\") &&
+    !specifier.startsWith("node:") &&
+    !specifier.startsWith("file:") &&
+    !specifier.startsWith("data:") &&
+    !/^[a-zA-Z]:[\\/]/.test(specifier)
+  );
+}
+
+// Когда сервер запущен из hot-бандла в ~/.t3/hot-bundles, внешние нативные пакеты (node-pty,
+// playwright-core, @cursor/sdk и др.) остаются в установленной оболочке (server.asar / app.asar).
+try {
+  const shellServerRoot = process.env.T3CODE_HOT_BUNDLE_SHELL_SERVER_ROOT?.trim();
+  if (shellServerRoot && process.env.ELECTRON_RUN_AS_NODE === "1") {
+    const extraDirs = [
+      NodePath.join(shellServerRoot, "node_modules"),
+      NodePath.join(shellServerRoot, "apps", "server", "node_modules"),
+    ];
+    const mod = NodeModule as unknown as NodeModuleInternal;
+    const original = mod._nodeModulePaths;
+    mod._nodeModulePaths = function patchedServerNodeModulePaths(from: string): string[] {
+      const resolved = original.call(this, from);
+      for (const directory of extraDirs) {
+        if (!resolved.includes(directory)) {
+          resolved.push(directory);
+        }
+      }
+      return resolved;
+    };
+    const shellEntryUrl = NodeURL.pathToFileURL(
+      NodePath.join(shellServerRoot, "apps", "server", "dist", "bin.mjs"),
+    ).href;
+    if (typeof NodeModule.registerHooks === "function") {
+      NodeModule.registerHooks({
+        resolve(specifier, context, nextResolve) {
+          try {
+            return nextResolve(specifier, context);
+          } catch (error) {
+            if (!isBarePackageSpecifier(specifier) || context.parentURL === shellEntryUrl) {
+              throw error;
+            }
+            return nextResolve(specifier, { ...context, parentURL: shellEntryUrl });
+          }
+        },
+      });
+    }
+  }
+} catch {}
 
 // Linux /tmp is shared; macOS and Windows temp dirs are per user.
 // AppImage mounts change paths each launch, so Node's path-keyed cache would miss and accumulate copies.
