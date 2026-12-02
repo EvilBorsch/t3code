@@ -50,10 +50,8 @@ export function ContextWindowMeter({ usage }: { readonly usage: ContextWindowSna
             className="size-7"
             aria-label={
               usage.maxTokens !== null && usedPercentage
-                ? gt("Context window {used} used", { used: usedPercentage })
-                : gt("Context window {usedTokens} tokens used", {
-                    usedTokens: formatContextWindowTokens(usage.usedTokens),
-                  })
+                ? gt`Context window ${{ used: usedPercentage }} used`
+                : gt`Context window ${{ usedTokens: formatContextWindowTokens(usage.usedTokens) }} tokens used`
             }
           >
             <span className="relative flex size-5 items-center justify-center">
@@ -123,7 +121,7 @@ export function ContextWindowMeter({ usage }: { readonly usage: ContextWindowSna
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(normalizedPercentage)}
-              aria-label={gt("Context window usage")}
+              aria-label={gt`Context window usage`}
             >
               <div
                 className="h-full rounded-full transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none"

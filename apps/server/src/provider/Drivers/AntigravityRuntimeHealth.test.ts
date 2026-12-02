@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
@@ -29,6 +30,8 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
       shouldRunScopeWork: () => Effect.succeed(false),
+      shouldContactProvider: () => Effect.succeed(true),
+      providerDemandChanges: Stream.never,
     }),
   ),
   Layer.provideMerge(

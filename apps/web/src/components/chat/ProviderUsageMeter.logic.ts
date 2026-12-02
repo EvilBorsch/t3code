@@ -109,6 +109,6 @@ export function formatUsageReset(
   if (window.resetsAtMs === null) return resolve(msg("Reset time unknown"));
   const duration = formatDuration(window.resetsAtMs - nowMs, resolve);
   return midSentence
-    ? resolve(msg("resets in {duration}", { duration }))
-    : resolve(msg("Resets in {duration}", { duration }));
+    ? resolve(msg`resets in ${{ duration }}`)
+    : resolve(msg`Resets in ${{ duration }}`);
 }

@@ -57,8 +57,8 @@ export function SidebarThreadHeader({
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
   const newThreadLabel = newThreadShortcutLabel
-    ? gt("New thread ({shortcut})", { shortcut: newThreadShortcutLabel })
-    : gt("New thread");
+    ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
+    : gt`New thread`;
 
   return (
     <div className="flex items-center gap-1">
@@ -70,7 +70,7 @@ export function SidebarThreadHeader({
           className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:bg-sidebar-row-hover focus-visible:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70 focus-visible:outline-none"
         >
           <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
-          <span className="min-w-0 flex-1 truncate text-left">{gt("Search")}</span>
+          <span className="min-w-0 flex-1 truncate text-left">{gt`Search`}</span>
           {commandPaletteSearch.shortcutLabel ? (
             <Kbd>{commandPaletteSearch.shortcutLabel}</Kbd>
           ) : null}
@@ -85,8 +85,8 @@ export function SidebarThreadHeader({
             value={searchQuery}
             onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
             onKeyDown={onSearchKeyDown}
-            placeholder={gt("Search", { $context: "search field placeholder" })}
-            aria-label={gt("Search threads")}
+            placeholder={gt({ context: "search field placeholder" })`Search`}
+            aria-label={gt`Search threads`}
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={resultsVisible}
@@ -104,7 +104,7 @@ export function SidebarThreadHeader({
               size="icon-micro"
               variant="ghost-muted"
               className="shrink-0"
-              aria-label={gt("Clear thread search")}
+              aria-label={gt`Clear thread search`}
               onClick={() => {
                 onClearSearch();
                 searchInputRef.current?.focus();
@@ -118,17 +118,15 @@ export function SidebarThreadHeader({
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
-          label={gt("New thread")}
+          label={gt`New thread`}
           tooltip={
             showNewThreadInProjectHint ? (
               <span className="flex flex-col gap-0.5">
                 <span>{newThreadLabel}</span>
                 <span className="text-muted-foreground">
                   {newThreadInProjectShortcutLabel
-                    ? gt("New thread in current project: Shift+click ({shortcut})", {
-                        shortcut: newThreadInProjectShortcutLabel,
-                      })
-                    : gt("New thread in current project: Shift+click")}
+                    ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
+                    : gt`New thread in current project: Shift+click`}
                 </span>
               </span>
             ) : (

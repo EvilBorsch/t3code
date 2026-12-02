@@ -104,11 +104,11 @@ function UsageWindowRow({
         <span className="font-medium text-xs text-muted-foreground">{window.title}</span>
         <span className="text-2xs tabular-nums">
           <span style={{ color: TONE_COLOR[window.tone] }}>
-            {gt("{used}% used", { used: window.usedPercent })}
+            {gt`${{ used: window.usedPercent }}% used`}
           </span>
           <span className="mx-1 text-secondary-label">·</span>
           <span className="font-medium text-foreground">
-            {gt("{left}% left", { left: window.remainingPercent })}
+            {gt`${{ left: window.remainingPercent }}% left`}
           </span>
         </span>
       </div>
@@ -118,7 +118,7 @@ function UsageWindowRow({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={window.usedPercent}
-        aria-label={gt("{window} usage", { window: window.title })}
+        aria-label={gt`${{ window: window.title }} usage`}
       >
         <div
           className="h-full rounded-full transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none"
@@ -155,7 +155,7 @@ export function ProviderUsageMeter({ provider }: { readonly provider: ServerProv
     <div className="flex flex-col gap-2.5 p-(--floating-content-inset)">
       <div className="flex items-center justify-between gap-3">
         <span className="font-medium text-xs text-muted-foreground">
-          {gt("{provider} · usage limits", { provider: providerName })}
+          {gt`${{ provider: providerName }} · usage limits`}
         </span>
         {plan ? <span className="text-2xs text-secondary-label">{plan}</span> : null}
       </div>
@@ -190,13 +190,7 @@ export function ProviderUsageMeter({ provider }: { readonly provider: ServerProv
                 size="icon-sm"
                 variant="ghost-muted"
                 className="size-7"
-                aria-label={gt("{provider} {window}: {used}% used, {left}% left. {reset}", {
-                  provider: providerName,
-                  window: window.title,
-                  used: window.usedPercent,
-                  left: window.remainingPercent,
-                  reset: formatUsageReset(window, nowMs, m),
-                })}
+                aria-label={gt`${{ provider: providerName }} ${{ window: window.title }}: ${{ used: window.usedPercent }}% used, ${{ left: window.remainingPercent }}% left. ${{ reset: formatUsageReset(window, nowMs, m) }}`}
               >
                 <UsageRing window={window} className="size-6" />
               </Button>
