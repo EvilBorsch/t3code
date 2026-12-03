@@ -256,7 +256,11 @@ watchers. The fork's former chat-open refresh (all providers with `refreshModels
    open;
 3. the user asks: plain/targeted refresh, `refreshModels`, `reloadSecrets`, updates, auth flows,
    and `limitsOnly` with `userInitiated` (Usage page, mobile limits view). A send to a cached
-   signed-out provider rechecks it first (§3).
+   signed-out provider rechecks it first (§3). Manually picking a different model in chat
+   (`chat/useComposerSelection.ts`) triggers a one-shot targeted `refreshProviders({ instanceId })`
+   when that provider's limits are missing, failed, expired, or stale (≥60s on cross-provider
+   switch), so composer rings appear immediately without visiting Settings → Providers or starting
+   background polling.
 
 **Where.** `BackgroundPolicy` (`shouldContactProvider`, `retainProviderSession`,
 `providerDemandChanges`) is the single gate; `ProviderHostLive` maps instance-scoped
@@ -440,6 +444,20 @@ messages, branch names and PR text unless Writing & review sets its own model.
 `ThreadTitleRegenerationService.ts` (+ test "titles a thread with its own model at the lowest
 reasoning effort", "leaves the thread untitled when its model cannot title it"). User doc:
 `docs/user/thread-sidebar.md`.
+
+## 21. Antigravity 5xx / `UNAVAILABLE` backoff retry and auto-continue
+
+Upstream only auto-continues Antigravity turns on a mid-turn `404` (`resumeWith: "continue"`,
+one immediate retry). Transient server/capacity errors (`503 UNAVAILABLE: No capacity available`,
+`502 Bad Gateway`, `500 INTERNAL`, `504`) failed the turn immediately and required manually
+typing "continue". `apps/server/src/provider/acp/AntigravityTurnOutcome.ts` now returns
+`resumeWith: "continue"` with `resumeRetry: { maxAttempts: 5, baseDelayMs: 5_000, maxDelayMs: 30_000 }`
+for `httpStatus >= 500 || status === "UNAVAILABLE"`. `packages/provider-acp/src/server/adapter.ts`
+supports multi-attempt `resumeRetry` with exponential backoff (respecting `failure.resetAt` when
+present), reports `{ attempt, maxAttempts, retryDelayMs }` via `Provider retry` items, and cancels
+the pending retry sleep immediately on `interruptTurn` (Stop) or a manual steer. Tests in
+`AntigravityTurnOutcome.test.ts` and `AcpAdapterV2.test.ts` ("retries resumable 5xx failures with
+backoff, recovers, exhausts, and cancels on interrupt").
 
 ## Non-product files in the delta
 

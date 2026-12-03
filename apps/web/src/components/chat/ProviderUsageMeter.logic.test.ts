@@ -168,4 +168,42 @@ describe("presentUsageWindows", () => {
     expect(formatUsageReset(timed!, NOW)).toBe("Resets in 2h 13m");
     expect(formatUsageReset(untimed!, NOW)).toBe("Reset time unknown");
   });
+
+  it("renders Antigravity's multi-group 5-hour and weekly quota windows", () => {
+    const limits: ServerProviderUsageLimits = {
+      checkedAt: iso(0),
+      windows: [
+        {
+          id: "gemini-weekly",
+          kind: "weekly",
+          label: "Gemini Models · Weekly",
+          usedPercent: 57,
+          windowDurationMins: 7 * 24 * 60,
+          resetsAt: iso(5 * DAY),
+        },
+        {
+          id: "gemini-5h",
+          kind: "session",
+          label: "Gemini Models · 5-hour",
+          usedPercent: 25,
+          windowDurationMins: 300,
+          resetsAt: iso(3 * HOUR),
+        },
+        {
+          id: "3p-5h",
+          kind: "session",
+          label: "Claude and GPT models · 5-hour",
+          usedPercent: 0,
+          windowDurationMins: 300,
+        },
+      ],
+    };
+
+    const windows = presentUsageWindows(limits, NOW);
+    expect(windows.map((window) => [window.id, window.badge, window.usedPercent])).toEqual([
+      ["gemini-5h", "5h", 25],
+      ["3p-5h", "5h", 0],
+      ["gemini-weekly", "7d", 57],
+    ]);
+  });
 });

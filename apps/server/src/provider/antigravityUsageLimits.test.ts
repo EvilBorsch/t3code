@@ -45,6 +45,13 @@ const USAGE_OUTPUT = {
               remaining_fraction: 1,
               reset_time: "1970-01-01T00:00:00Z",
             },
+            {
+              id: "3p-5h-disabled",
+              name: "Five Hour Limit Remaining",
+              window: "5h",
+              disabled: true,
+              remaining_fraction: 1,
+            },
           ],
         },
       ],

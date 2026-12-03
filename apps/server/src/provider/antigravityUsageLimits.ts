@@ -39,6 +39,7 @@ const UsageBucket = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
   window: Schema.optional(Schema.String),
+  disabled: Schema.optional(Schema.Boolean),
   remaining_fraction: Schema.optional(Schema.Number),
   reset_time: Schema.optional(Schema.String),
 });
@@ -83,6 +84,7 @@ function antigravityUsageOutputToLimits(
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of decoded.value.command.data.groups) {
     for (const bucket of group.buckets ?? []) {
+      if (bucket.disabled === true) continue;
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
       const window = WINDOWS[bucket.window ?? ""];

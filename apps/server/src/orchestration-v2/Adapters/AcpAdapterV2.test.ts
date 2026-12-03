@@ -36,6 +36,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderOptionDescriptor,
+  type ProviderTurnId,
   type ProviderUserInputAnswers,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1645,6 +1646,181 @@ describe("AcpAdapterV2", () => {
       // The resume reads evidence from its whole turn, and a new turn starts over.
       assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "retries resumable 5xx failures with backoff, recovers, exhausts, and cancels on interrupt",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-prompt-resume-backoff");
+        const threadId = ThreadId.make("thread-acp-prompt-resume-backoff");
+        const unavailable = {
+          class: "provider_error",
+          message: "No capacity available for model gemini-4-neon-high on the server",
+          code: "UNAVAILABLE",
+          retryable: true,
+        } as const;
+        const promptTexts: Array<string> = [];
+        let mode: "recover" | "exhaust" | "interrupt" = "recover";
+        let turnCheck = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                turnCheck += 1;
+                const current = turnCheck;
+                const resumeRetry =
+                  mode === "interrupt"
+                    ? { maxAttempts: 3, baseDelayMs: 60_000, maxDelayMs: 60_000 }
+                    : { maxAttempts: 2, baseDelayMs: 10, maxDelayMs: 40 };
+                return () =>
+                  Effect.succeed(
+                    mode === "recover" && current === 3
+                      ? undefined
+                      : {
+                          failure: unavailable,
+                          threadDisposition: "reusable" as const,
+                          resumeWith: "continue",
+                          resumeRetry,
+                        },
+                  );
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload) =>
+                  Effect.sync(() => {
+                    promptTexts.push(
+                      payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                    );
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-resume-backoff"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runTurn = (ordinal: number) =>
+          Effect.gen(function* () {
+            turnCheck = 0;
+            yield* runtime.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            return Array.from(
+              yield* runtime.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+          });
+        const retryUpdates = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+          events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined
+              ? [{ title: event.turnItem.title, retry: event.turnItem.retry }]
+              : [],
+          );
+
+        // 1. Два раза 503 с backoff 10ms -> 20ms, на 3-м промпте восстановление.
+        mode = "recover";
+        const recovered = yield* runTurn(1);
+        const recoveredTerminal = recovered.at(-1);
+        assert.equal(
+          recoveredTerminal?.type === "turn.terminal" ? recoveredTerminal.status : null,
+          "completed",
+        );
+        assert.deepEqual(promptTexts.slice(1), ["continue", "continue"]);
+        assert.deepEqual(retryUpdates(recovered), [
+          { title: "Provider retry", retry: { attempt: 1, maxAttempts: 2, retryDelayMs: 10 } },
+          { title: "Provider retry", retry: { attempt: 2, maxAttempts: 2, retryDelayMs: 20 } },
+          { title: "Provider recovered", retry: { attempt: 2, maxAttempts: 2, retryDelayMs: 20 } },
+        ]);
+
+        // 2. Все попытки исчерпаны -> ход завершается реальной ошибкой 503.
+        mode = "exhaust";
+        const beforeExhaust = promptTexts.length;
+        const exhausted = yield* runTurn(2);
+        const terminal = exhausted.at(-1);
+        if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+          return assert.fail("expected a failed terminal after exhausting retries");
+        }
+        assert.deepEqual(terminal.failure, unavailable);
+        assert.deepEqual(promptTexts.slice(beforeExhaust + 1), ["continue", "continue"]);
+
+        // 3. Stop во время ожидания backoff отменяет ретрай сразу, не дожидаясь 60 секунд.
+        mode = "interrupt";
+        turnCheck = 0;
+        const beforeInterrupt = promptTexts.length;
+        const turnInput = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 3,
+        });
+        const retryScheduled = yield* Deferred.make<ProviderTurnId>();
+        const collectedFiber = yield* runtime.events.pipe(
+          Stream.tap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry?.attempt === 1 &&
+            event.turnItem.providerTurnId !== null
+              ? Deferred.succeed(retryScheduled, event.turnItem.providerTurnId)
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* runtime.startTurn(turnInput);
+        const retryTurnId = yield* Deferred.await(retryScheduled);
+        yield* runtime.interruptTurn({
+          providerThread,
+          providerTurnId: retryTurnId,
+        });
+        const interruptedEvents = Array.from(yield* Fiber.join(collectedFiber));
+        const interruptedTerminal = interruptedEvents.at(-1);
+        assert.equal(
+          interruptedTerminal?.type === "turn.terminal" ? interruptedTerminal.status : null,
+          "interrupted",
+        );
+        assert.deepEqual(promptTexts.slice(beforeInterrupt + 1), []);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("pairs responses to concurrent same-method requests in request order", () =>

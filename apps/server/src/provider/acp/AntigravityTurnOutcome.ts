@@ -205,6 +205,13 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
+// Экспоненциальный backoff для 5xx/UNAVAILABLE ("No capacity available", 502 и т.д.).
+const TRANSIENT_SERVER_RETRY = {
+  maxAttempts: 5,
+  baseDelayMs: 5_000,
+  maxDelayMs: 30_000,
+} as const;
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -214,6 +221,11 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly resumeRetry?: {
+        readonly maxAttempts: number;
+        readonly baseDelayMs: number;
+        readonly maxDelayMs: number;
+      };
     }
   | undefined {
   const errorText =
@@ -273,16 +285,26 @@ function turnFailure(
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  const transientServerError = Number(httpStatus) >= 500 || status === "UNAVAILABLE";
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
     code: status ?? null,
-    retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
+    retryable: rateLimited || transientNotFound || transientServerError,
     resetAt: resetAtFrom(text, now) ?? null,
   });
-  return transientNotFound
-    ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
-    : reusable(failure);
+  if (transientNotFound) {
+    return { failure, threadDisposition: "reusable", resumeWith: "continue" };
+  }
+  if (transientServerError) {
+    return {
+      failure,
+      threadDisposition: "reusable",
+      resumeWith: "continue",
+      resumeRetry: TRANSIENT_SERVER_RETRY,
+    };
+  }
+  return reusable(failure);
 }
 
 const conversationSegments = ["antigravity-acp", "conversations"];

@@ -443,8 +443,31 @@ export function acpPerTurnPromptUsage(
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
-  /** The native session can carry on: the turn resends this prompt once before failing. */
+  /** The native session can carry on: the turn resends this prompt before failing. */
   readonly resumeWith?: string;
+  /** Backoff и число попыток при временных 5xx; без поля делается один немедленный повтор. */
+  readonly resumeRetry?: {
+    readonly maxAttempts: number;
+    readonly baseDelayMs: number;
+    readonly maxDelayMs: number;
+  };
+}
+
+function computeOutcomeRetryDelayMs(
+  retry: NonNullable<AcpPromptOutcomeFailure["resumeRetry"]>,
+  attempt: number,
+  resetAt: string | null | undefined,
+  nowMs: number,
+): number {
+  const backoffMs = Math.min(retry.baseDelayMs * 2 ** (attempt - 1), retry.maxDelayMs);
+  const resetAtMs = resetAt ? Date.parse(resetAt) : Number.NaN;
+  if (Number.isFinite(resetAtMs) && resetAtMs > nowMs) {
+    return Math.min(
+      Math.max(backoffMs, Math.ceil(resetAtMs - nowMs)),
+      Math.max(retry.maxDelayMs, 60_000),
+    );
+  }
+  return backoffMs;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -2036,8 +2059,10 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
-  /** The turn already resent a prompt after a resumable outcome failure. */
-  outcomeResumed: boolean;
+  /** Сколько раз ход перезапускал промпт после восстановимой ошибки. */
+  outcomeResumeAttempts: number;
+  /** Отложенный повтор промпта с backoff; прерывается при Stop или ручном steer. */
+  outcomeRetryFiber: Fiber.Fiber<void> | undefined;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -3772,6 +3797,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const reportProviderRetry = Effect.fnUntraced(function* (notice: {
           readonly sessionId: string;
           readonly failure: OrchestrationV2ProviderFailure;
+          readonly attempt?: number;
+          readonly maxAttempts?: number | null;
+          readonly retryDelayMs?: number | null;
         }) {
           const context = yield* Ref.get(activeTurn);
           if (
@@ -3786,9 +3814,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.providerRetry = {
             failure: notice.failure,
             retry: {
-              attempt: (previous?.retry.attempt ?? 0) + 1,
-              maxAttempts: null,
-              retryDelayMs: null,
+              attempt: notice.attempt ?? (previous?.retry.attempt ?? 0) + 1,
+              maxAttempts: notice.maxAttempts ?? previous?.retry.maxAttempts ?? null,
+              retryDelayMs: notice.retryDelayMs ?? previous?.retry.retryDelayMs ?? null,
             },
             startedAt: previous?.startedAt ?? (yield* DateTime.now),
             itemOrdinal:
@@ -10166,6 +10194,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (watchdog !== undefined) {
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
           }
+          const retryFiber = context.outcomeRetryFiber;
+          context.outcomeRetryFiber = undefined;
+          if (retryFiber !== undefined) {
+            yield* Fiber.interrupt(retryFiber).pipe(Effect.forkDetach, Effect.asVoid);
+          }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
           if (flavor.subagentsIdleOnTurnCompletion === true) {
             for (const subagent of context.subagents.values()) {
@@ -10906,40 +10939,75 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       : yield* settle.checkPromptOutcome(result);
                   const hiddenFailure = outcome === "completed" ? undefined : outcome;
                   const resumeWith = hiddenFailure?.resumeWith;
+                  const resumeRetry = hiddenFailure?.resumeRetry;
+                  const maxResumeAttempts = resumeRetry?.maxAttempts ?? 1;
                   if (
                     hiddenFailure !== undefined &&
                     resumeWith !== undefined &&
                     steersWithPrompt &&
-                    !context.outcomeResumed
+                    context.outcomeResumeAttempts < maxResumeAttempts
                   ) {
-                    context.outcomeResumed = true;
+                    const attempt = context.outcomeResumeAttempts + 1;
+                    context.outcomeResumeAttempts = attempt;
+                    const retryDelayMs =
+                      resumeRetry === undefined
+                        ? 0
+                        : computeOutcomeRetryDelayMs(
+                            resumeRetry,
+                            attempt,
+                            hiddenFailure.failure.resetAt,
+                            yield* Clock.currentTimeMillis,
+                          );
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
+                      attempt,
+                      maxAttempts: resumeRetry?.maxAttempts ?? null,
+                      retryDelayMs: resumeRetry === undefined ? null : retryDelayMs,
                     });
-                    yield* steerWithPrompt({
-                      threadId: context.input.threadId,
-                      runId: context.input.runId,
-                      providerThread: context.input.providerThread,
-                      providerTurnId: context.providerTurnId,
-                      message: { ...context.input.message, text: resumeWith, attachments: [] },
-                    }).pipe(
-                      Effect.catchCause(() =>
-                        runRuntimeCallbackAtGeneration(
-                          settle.generation,
-                          Effect.gen(function* () {
-                            if (context.finalized || context.interrupted) return;
-                            yield* requireRuntimeRestart;
-                            yield* terminalizeOpenForegroundTools(context, "failed");
-                            yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
-                              childTurnsContinue: hasSurvivingBackgroundWork(context),
-                              threadDisposition: hiddenFailure.threadDisposition,
-                            });
-                          }),
-                        ),
+                    const retryEffect = (
+                      retryDelayMs > 0 ? Effect.sleep(Duration.millis(retryDelayMs)) : Effect.void
+                    ).pipe(
+                      Effect.andThen(
+                        Effect.suspend(() => {
+                          if (context.finalized || context.interrupted || superseded()) {
+                            return Effect.void;
+                          }
+                          context.outcomeRetryFiber = undefined;
+                          return steerWithPrompt({
+                            threadId: context.input.threadId,
+                            runId: context.input.runId,
+                            providerThread: context.input.providerThread,
+                            providerTurnId: context.providerTurnId,
+                            message: {
+                              ...context.input.message,
+                              text: resumeWith,
+                              attachments: [],
+                            },
+                          });
+                        }),
                       ),
-                      Effect.forkIn(sessionScope),
+                      Effect.catchCause((cause) =>
+                        Cause.hasInterruptsOnly(cause)
+                          ? Effect.void
+                          : runRuntimeCallbackAtGeneration(
+                              settle.generation,
+                              Effect.gen(function* () {
+                                if (context.finalized || context.interrupted) return;
+                                yield* requireRuntimeRestart;
+                                yield* terminalizeOpenForegroundTools(context, "failed");
+                                yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
+                                  childTurnsContinue: hasSurvivingBackgroundWork(context),
+                                  threadDisposition: hiddenFailure.threadDisposition,
+                                });
+                              }),
+                            ),
+                      ),
                     );
+                    const retryFiber = yield* Effect.forkIn(retryEffect, sessionScope);
+                    if (retryDelayMs > 0) {
+                      context.outcomeRetryFiber = retryFiber;
+                    }
                     return;
                   }
                   if (hiddenFailure !== undefined) {
@@ -11030,7 +11098,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // A resumed prompt stands in for an outcome failure, which always restarts.
                   if (
                     !interrupted &&
-                    (context.outcomeResumed ||
+                    (context.outcomeResumeAttempts > 0 ||
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
@@ -11268,7 +11336,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
-              outcomeResumed: false,
+              outcomeResumeAttempts: 0,
+              outcomeRetryFiber: undefined,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
@@ -11566,6 +11635,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 generation,
                 Effect.gen(function* () {
                   if (context.finalized || context.interrupted) return false;
+                  const retryFiber = context.outcomeRetryFiber;
+                  context.outcomeRetryFiber = undefined;
+                  if (retryFiber !== undefined) {
+                    yield* Fiber.interrupt(retryFiber).pipe(Effect.forkDetach, Effect.asVoid);
+                  }
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );
@@ -12392,7 +12466,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       yield* cancelPendingRuntimeRequests({ stopMcpCalls: !settledSoftInterrupt });
                       // Finalize before killing so projection catches up and concurrent interrupts see activeTurn cleared.
                       if (
-                        (hardRestart || context.promptSettled || settledSoftInterrupt) &&
+                        (hardRestart ||
+                          context.promptSettled ||
+                          settledSoftInterrupt ||
+                          context.outcomeRetryFiber !== undefined) &&
                         !context.finalized
                       ) {
                         yield* finalizeTurn(context, "interrupted");

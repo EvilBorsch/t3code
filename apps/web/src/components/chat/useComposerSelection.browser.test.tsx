@@ -18,11 +18,26 @@ import { page } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
   setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
+  refreshProviders: null as
+    | ((value: unknown) => Promise<AtomCommandResult<unknown, unknown>>)
+    | null,
+  canReadProviders: false,
 }));
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useOrchestrationCommand: (() => (value: unknown) => mocks.setModelSelection?.(value)) as never,
+}));
+
+vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAtomCommand: (() => (value: unknown) =>
+    mocks.refreshProviders?.(value) ?? Promise.resolve(AsyncResult.success(undefined))) as never,
+}));
+
+vi.mock(import("../../state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readEnvironmentScope: (() => mocks.canReadProviders) as never,
 }));
 
 vi.mock(import("../../state/threads"), async (original) => {
@@ -48,14 +63,21 @@ import { useComposerSelection } from "./useComposerSelection";
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
 const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
 
-function setup() {
+function setup(options?: { readonly canReadProviders?: boolean }) {
   const setModelSelection = vi.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>();
+  const refreshProviders = vi
+    .fn<(value: unknown) => Promise<AtomCommandResult<unknown, unknown>>>()
+    .mockResolvedValue(AsyncResult.success({ providers: [] }));
   mocks.setModelSelection = setModelSelection;
-  return { setModelSelection };
+  mocks.refreshProviders = refreshProviders;
+  mocks.canReadProviders = options?.canReadProviders ?? false;
+  return { setModelSelection, refreshProviders };
 }
 
 const environmentId = EnvironmentId.make("environment-local");
 const cursor = ProviderInstanceId.make("cursor");
+const codex = ProviderInstanceId.make("codex");
+const claude = ProviderInstanceId.make("claudeAgent");
 const stored = createModelSelection(cursor, "claude-opus-5-5", [{ id: "effort", value: "medium" }]);
 
 const providers: ReadonlyArray<ServerProvider> = [
@@ -82,7 +104,9 @@ function cursorThread(id: string) {
 function Picker(props: {
   thread: EnvironmentThreadShell;
   runtime: Parameters<typeof useComposerSelection>[0]["activeRuntime"];
+  instanceId?: ProviderInstanceId;
   model?: string;
+  providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
 }) {
   const { onProviderModelSelectStable } = useComposerSelection({
@@ -93,7 +117,7 @@ function Picker(props: {
     activeRuntime: props.runtime,
     activeProjectSettings: { settings: { newWorktreesStartFromOrigin: false } },
     settings: DEFAULT_UNIFIED_SETTINGS,
-    providerStatuses: providers,
+    providerStatuses: props.providers ?? providers,
     lockedProvider: null,
     supportsProviderSwitchingViaHandoff: true,
     multipleModelSelections: null,
@@ -107,7 +131,9 @@ function Picker(props: {
   return (
     <button
       type="button"
-      onClick={() => onProviderModelSelectStable(cursor, props.model ?? stored.model)}
+      onClick={() =>
+        onProviderModelSelectStable(props.instanceId ?? cursor, props.model ?? stored.model)
+      }
     >
       Pick the model
     </button>
@@ -228,4 +254,173 @@ it("keeps a queued edit's model pick in its own draft", async () => {
   );
   expect(store.getComposerDraft(threadRef)).toBeNull();
   expect(setModelSelection).not.toHaveBeenCalled();
+});
+
+it("refreshes the chosen provider when the user manually switches models and limits are missing, failed, or expired", async () => {
+  const { refreshProviders } = setup({ canReadProviders: true });
+  const now = Date.parse("2026-12-03T12:00:00.000Z");
+  using _now = vi.spyOn(Date, "now").mockReturnValue(now);
+  const multiProviders: ReadonlyArray<ServerProvider> = [
+    ...providers,
+    {
+      instanceId: codex,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: new Date(now).toISOString(),
+      models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: claude,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: new Date(now).toISOString(),
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "Session",
+            usedPercent: 20,
+            windowDurationMins: 300,
+            resetsAt: new Date(now + 60 * 60_000).toISOString(),
+          },
+        ],
+      },
+      models: [
+        { slug: "claude-opus-5-5", name: "Opus", isCustom: false, capabilities: {} },
+        { slug: "claude-sonnet-5-5", name: "Sonnet", isCustom: false, capabilities: {} },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+  ];
+  const thread = cursorThread("thread-switch-refresh");
+  await using screen = await render(
+    <Picker
+      thread={thread}
+      runtime={null}
+      instanceId={codex}
+      model="gpt-5.4"
+      providers={multiProviders}
+    />,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+
+  expect(refreshProviders).toHaveBeenCalledWith({
+    environmentId,
+    input: { instanceId: codex },
+  });
+
+  // Провайдер со свежими неистёкшими лимитами повторно не опрашивается.
+  refreshProviders.mockClear();
+  await screen.rerender(
+    <Picker
+      thread={thread}
+      runtime={null}
+      instanceId={claude}
+      model="claude-sonnet-5-5"
+      providers={multiProviders}
+    />,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  expect(refreshProviders).not.toHaveBeenCalled();
+
+  // Истёкшее окно лимитов при ручном переключении обновляется сразу.
+  const expiredClaudeProviders = multiProviders.map((provider) =>
+    provider.instanceId !== claude
+      ? provider
+      : {
+          ...provider,
+          usageLimits: {
+            checkedAt: new Date(now - 2 * 60_000).toISOString(),
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session" as const,
+                label: "Session",
+                usedPercent: 95,
+                windowDurationMins: 300,
+                resetsAt: new Date(now - 1_000).toISOString(),
+              },
+            ],
+          },
+        },
+  );
+  await screen.rerender(
+    <Picker
+      thread={thread}
+      runtime={null}
+      instanceId={claude}
+      model="claude-opus-5-5"
+      providers={expiredClaudeProviders}
+    />,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  expect(refreshProviders).toHaveBeenCalledWith({
+    environmentId,
+    input: { instanceId: claude },
+  });
+});
+
+it("skips provider refresh on model switch when limits are unsupported or permission is absent", async () => {
+  const { refreshProviders } = setup({ canReadProviders: true });
+  const now = Date.parse("2026-12-03T12:00:00.000Z");
+  using _now = vi.spyOn(Date, "now").mockReturnValue(now);
+  const unsupportedProviders: ReadonlyArray<ServerProvider> = [
+    ...providers,
+    {
+      instanceId: codex,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: new Date(now).toISOString(),
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+      models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+    },
+  ];
+  const thread = cursorThread("thread-switch-skip");
+  await using screen = await render(
+    <Picker
+      thread={thread}
+      runtime={null}
+      instanceId={codex}
+      model="gpt-5.4"
+      providers={unsupportedProviders}
+    />,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  expect(refreshProviders).not.toHaveBeenCalled();
+
+  mocks.canReadProviders = false;
+  await screen.rerender(
+    <Picker
+      thread={thread}
+      runtime={null}
+      instanceId={cursor}
+      model="auto-smart"
+      providers={unsupportedProviders}
+    />,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  expect(refreshProviders).not.toHaveBeenCalled();
 });

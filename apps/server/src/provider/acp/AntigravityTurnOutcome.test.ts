@@ -43,6 +43,12 @@ const BAD_GATEWAY_ERROR = Buffer.concat([
   ),
   Buffer.from("\nThe model is currently unreachable."),
 ]);
+const CAPACITY_UNAVAILABLE_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0x62]),
+  Buffer.from(
+    'UNAVAILABLE (code 503): No capacity available for model gemini-4-neon-high on the server\u001aHTTP 503 Service Unavailable\n\n{"error":{"code":503,"message":"No capacity available for model gemini-4-neon-high on the server","status":"UNAVAILABLE"}}',
+  ),
+]);
 const VERIFICATION_URL =
   "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn";
 const CLASSIC_VERIFICATION_URL =
@@ -202,15 +208,44 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: false,
         }),
       );
-      assert.deepInclude(
-        (yield* turn([
+      assert.deepEqual(
+        yield* turn([
           [USER_INPUT, input],
           [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
-        ]))?.failure,
+        ]),
         {
-          class: "provider_error",
-          message: "Bad Gateway: Failed to connect to backend API",
-          retryable: true,
+          ...reusable({
+            class: "provider_error",
+            message: "Bad Gateway: Failed to connect to backend API",
+            code: "502 Bad Gateway",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          resumeRetry: {
+            maxAttempts: 5,
+            baseDelayMs: 5_000,
+            maxDelayMs: 30_000,
+          },
+        },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, CAPACITY_UNAVAILABLE_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "provider_error",
+            message: "No capacity available for model gemini-4-neon-high on the server",
+            code: "UNAVAILABLE",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          resumeRetry: {
+            maxAttempts: 5,
+            baseDelayMs: 5_000,
+            maxDelayMs: 30_000,
+          },
         },
       );
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.

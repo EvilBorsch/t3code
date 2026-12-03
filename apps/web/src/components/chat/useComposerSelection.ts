@@ -6,6 +6,7 @@ import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraf
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   type ModelSelection,
   ProviderInstanceId,
@@ -16,6 +17,9 @@ import {
 import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import { type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
 import { resolveAppModelSelectionForInstance } from "../../modelSelection";
 import {
@@ -61,6 +65,38 @@ interface ComposerSelectionInput {
   readonly scheduleComposerFocus: () => void;
 }
 
+const MANUAL_MODEL_PICK_REFRESH_COOLDOWN_MS = 60_000;
+const lastManualModelPickRefreshAt = new Map<string, number>();
+
+function shouldRefreshProviderOnModelPick(input: {
+  readonly environmentId: EnvironmentId;
+  readonly provider: ServerProvider | undefined;
+  readonly switchedProvider: boolean;
+  readonly nowMs: number;
+}): boolean {
+  const { environmentId, provider, switchedProvider, nowMs } = input;
+  if (!provider?.enabled) return false;
+  const limits = provider.usageLimits;
+  if (limits === undefined) {
+    const last = lastManualModelPickRefreshAt.get(`${environmentId}:${provider.instanceId}`);
+    return last === undefined || nowMs - last >= MANUAL_MODEL_PICK_REFRESH_COOLDOWN_MS;
+  }
+  if (limits.unavailable !== undefined) {
+    return limits.unavailable.reason === "probeFailed";
+  }
+  const hasExpiredWindow = limits.windows.some((window) => {
+    if (!window.resetsAt) return false;
+    const resetsAtMs = Date.parse(window.resetsAt);
+    return Number.isFinite(resetsAtMs) && resetsAtMs <= nowMs;
+  });
+  if (hasExpiredWindow) return true;
+  const checkedAtMs = Date.parse(limits.checkedAt);
+  return (
+    switchedProvider &&
+    (!Number.isFinite(checkedAtMs) || nowMs - checkedAtMs >= MANUAL_MODEL_PICK_REFRESH_COOLDOWN_MS)
+  );
+}
+
 /**
  * The composer's choices for the next turn: provider and model, runtime mode,
  * and where a new thread runs (local or a new worktree, from the remote's tip or not).
@@ -94,6 +130,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
@@ -237,6 +276,20 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     });
     setStickyComposerModelSelection(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
+    // Явное переключение модели в чате запрашивает лимиты выбранного провайдера без захода в настройки.
+    const nowMs = Date.now();
+    if (
+      readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+      shouldRefreshProviderOnModelPick({
+        environmentId,
+        provider: entry,
+        switchedProvider: instanceId !== shownInstanceId,
+        nowMs,
+      })
+    ) {
+      lastManualModelPickRefreshAt.set(`${environmentId}:${instanceId}`, nowMs);
+      void refreshProviders({ environmentId, input: { instanceId } });
+    }
     if (options?.focusComposer !== false) scheduleComposerFocus();
   };
   const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
