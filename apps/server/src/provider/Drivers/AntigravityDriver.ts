@@ -11,11 +11,13 @@ import {
 import {
   createProviderVersionAdvisory,
   makeManualOnlyProviderMaintenanceCapabilities,
+  makeProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   NodeRuntimeUnavailableError,
@@ -115,6 +117,13 @@ const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "verifying",
 ]);
 
+/** `agy` из PATH или пользовательский путь (не установленный T3 Code) и актуальный релиз Google. */
+interface ExternalAntigravityRuntime {
+  readonly executablePath: string;
+  readonly latestVersion: string | null;
+  readonly environment: NodeJS.ProcessEnv;
+}
+
 /**
  * The managed runtime can only move to the release the installation offers, so any other
  * version is behind it, the same rule as the setup section's update button.
@@ -122,14 +131,22 @@ const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
 function antigravityMaintenanceCapabilities(
   state: ProviderInstallState | undefined,
   run: ProviderMaintenanceManagedAction["run"],
+  external: ExternalAntigravityRuntime | undefined,
 ): ProviderMaintenanceCapabilities {
-  const manual = makeManualOnlyProviderMaintenanceCapabilities({
-    provider: DRIVER,
-    packageName: null,
-  });
-  if (state?.installedVersion == null) return manual;
+  if (state?.installedVersion == null) {
+    // Системный agy обновляется своей командой `agy update`, поэтому внешние патчи бинарника (agfix) сохраняются.
+    return makeProviderMaintenanceCapabilities({
+      provider: DRIVER,
+      packageName: null,
+      updateExecutable: external?.executablePath ?? null,
+      updateArgs: ["update"],
+      updateLockKey: external ? `${DRIVER}-native` : null,
+      latestVersion: external?.latestVersion ?? null,
+      ...(external ? { env: external.environment } : {}),
+    });
+  }
   return {
-    ...manual,
+    ...makeManualOnlyProviderMaintenanceCapabilities({ provider: DRIVER, packageName: null }),
     latestVersion: state.version,
     compareVersions: (current, latest) => (current === latest ? 0 : -1),
     managedUpdate: { lockKey: `${DRIVER}-managed`, run },
@@ -137,20 +154,25 @@ function antigravityMaintenanceCapabilities(
 }
 
 // The install state names the active runtime; the snapshot's version waits for the next probe.
+// Версия внешнего agy — та, что сообщил его последний handshake.
 function withVersionAdvisory(
   snapshot: ServerProvider,
   state: ProviderInstallState | undefined,
   run: ProviderMaintenanceManagedAction["run"],
+  external: ExternalAntigravityRuntime | undefined,
 ): ServerProvider {
-  if (state?.installedVersion == null || state.version === null) return snapshot;
+  const capabilities = antigravityMaintenanceCapabilities(state, run, external);
+  const currentVersion = state?.installedVersion ?? (external ? snapshot.version : null);
+  const latestVersion = capabilities.latestVersion ?? null;
+  if (currentVersion == null || latestVersion === null) return snapshot;
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
       driver: DRIVER,
-      currentVersion: state.installedVersion,
-      latestVersion: state.version,
+      currentVersion,
+      latestVersion,
       checkedAt: snapshot.checkedAt,
-      maintenanceCapabilities: antigravityMaintenanceCapabilities(state, run),
+      maintenanceCapabilities: capabilities,
     }),
   };
 }
@@ -326,16 +348,34 @@ export const AntigravityDriver: ProviderDriver<
         });
       }
     });
-    const resolveMaintenance = managedRuntimeState.pipe(
-      Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
+    // Путь внешнего agy становится известен на проверке провайдера; до неё обновление не предлагается.
+    let externalExecutablePath: string | undefined;
+    // Версия, прочитанная после `agy update`; проверка провайдера забирает её один раз.
+    let updatedExternalVersion: string | undefined;
+    const externalRuntime = installation.state.pipe(
+      Effect.map((state): ExternalAntigravityRuntime | undefined =>
+        externalExecutablePath === undefined
+          ? undefined
+          : {
+              executablePath: externalExecutablePath,
+              latestVersion: state.version,
+              environment: processEnvironment,
+            },
+      ),
+    );
+    const resolveMaintenance = Effect.all([managedRuntimeState, externalRuntime]).pipe(
+      Effect.map(([state, external]) =>
+        antigravityMaintenanceCapabilities(state, updateManagedRuntime, external),
+      ),
     );
     const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
-        Effect.map(([catalog, state, checksEnabled]) =>
+      Effect.all([currentCatalog, managedRuntimeState, externalRuntime, updateChecksEnabled]).pipe(
+        Effect.map(([catalog, state, external, checksEnabled]) =>
           withVersionAdvisory(
             stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
             checksEnabled ? state : undefined,
             updateManagedRuntime,
+            checksEnabled ? external : undefined,
           ),
         ),
       );
@@ -717,6 +757,12 @@ export const AntigravityDriver: ProviderDriver<
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        // Пропавший из PATH agy не должен оставлять кнопку обновления несуществующего файла.
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            externalExecutablePath = undefined;
+          }),
+        ),
         Effect.mapError(
           (cause) =>
             new ProviderSetupError({
@@ -746,7 +792,14 @@ export const AntigravityDriver: ProviderDriver<
       if (invalidatedVersion !== undefined || executable.version !== null) {
         rejectedExternalRuntime = undefined;
       }
-      const version = executable.version ?? rememberedVersion;
+      externalExecutablePath =
+        executable.managedVersionDirectory === null ? executable.executablePath : undefined;
+      if (externalExecutablePath !== undefined) {
+        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
+      }
+      const updatedVersion = updatedExternalVersion;
+      updatedExternalVersion = undefined;
+      const version = executable.version ?? rememberedVersion ?? updatedVersion;
       if (version) {
         const refused = yield* runtimeIncompatibility(executable, version);
         if (refused) {
@@ -799,7 +852,7 @@ export const AntigravityDriver: ProviderDriver<
             checksEnabled
               ? managedRuntimeState.pipe(
                   Effect.flatMap((state) =>
-                    state?.installedVersion != null
+                    state?.installedVersion != null || externalExecutablePath !== undefined
                       ? Effect.forkIn(installation.checkForUpdate, driverScope)
                       : Effect.void,
                   ),
@@ -962,6 +1015,26 @@ export const AntigravityDriver: ProviderDriver<
       textGeneration,
       auth: authFlow.controller,
       invalidateCaches: installation.invalidateUpdateCheck,
+      // Проверка провайдера не запускает внешний agy, поэтому версию после `agy update` читаем сами.
+      afterUpdate: Effect.gen(function* () {
+        if (externalExecutablePath === undefined) return;
+        const env = { ...processEnvironment, AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+        // `agy.cmd`-обёртки на Windows запускаются только через shell.
+        const resolved = yield* resolveSpawnCommand(externalExecutablePath, ["--version"], {
+          env,
+          extendEnv: false,
+        });
+        const output = yield* spawner.string(
+          ChildProcess.make(resolved.command, resolved.args, {
+            env,
+            extendEnv: false,
+            shell: resolved.shell,
+            stdin: "ignore",
+            stderr: "ignore",
+          }),
+        );
+        updatedExternalVersion = /\d+\.\d+\.\d+/u.exec(output)?.[0];
+      }).pipe(Effect.timeout("10 seconds"), Effect.ignore),
       refreshModels,
     } satisfies ProviderInstance;
   }),

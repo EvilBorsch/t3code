@@ -418,6 +418,66 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
+  it.effect(
+    "offers `agy update` for a PATH agy behind Google's release and reads its new version",
+    () =>
+      Effect.gen(function* () {
+        // Любой исполняемый файл, печатающий версию на `--version`, подходит на роль системного agy.
+        const nodePath = yield* HostProcess.ExecutablePath;
+        const h = yield* makeHarness({
+          pathRuntime: true,
+          installState: { ...noManagedRuntime, version: "1.5.23" },
+          statusCache: (instanceId) =>
+            ({
+              instanceId,
+              driver: ProviderDriverKind.make("antigravity"),
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated", type: "oauth-personal" },
+              checkedAt: "2026-12-03T00:00:00.000Z",
+              version: "1.5.16",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            }) satisfies ServerProvider,
+        });
+        h.controls.selected = {
+          executablePath: nodePath,
+          source: "path",
+          version: null,
+          managedVersionDirectory: null,
+        };
+
+        const outdated = yield* h.instance.snapshot.refresh;
+        yield* Deferred.await(h.updateChecked);
+        expect(outdated.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          currentVersion: "1.5.16",
+          latestVersion: "1.5.23",
+          canUpdate: true,
+        });
+        const maintenance = yield* h.instance.snapshot.resolveMaintenance({ fresh: true });
+        expect(maintenance.update).toMatchObject({
+          executable: nodePath,
+          args: ["update"],
+          lockKey: "antigravity-native",
+        });
+        expect(maintenance.managedUpdate).toBeUndefined();
+
+        yield* h.instance.afterUpdate ?? Effect.void;
+        expect(yield* h.instance.snapshot.refresh).toMatchObject({
+          version: process.versions.node,
+          versionAdvisory: { status: "current", latestVersion: "1.5.23" },
+        });
+
+        // agy пропал из PATH: предлагать обновление больше нечего.
+        h.controls.failResolution = true;
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
+      }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "reports an incompatible managed runtime during a health check",
     () =>

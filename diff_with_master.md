@@ -459,6 +459,20 @@ the pending retry sleep immediately on `interruptTurn` (Stop) or a manual steer.
 `AntigravityTurnOutcome.test.ts` and `AcpAdapterV2.test.ts` ("retries resumable 5xx failures with
 backoff, recovers, exhausts, and cancels on interrupt").
 
+## 22. System `agy` gets one-click updates
+
+**Why.** The user runs the system `agy` (`%LOCALAPPDATA%gyin`, found via `PATH`) because agfix
+patches only that binary and its watchdog re-patches it after updates. Upstream offers updates only for
+T3's managed runtime, so an outdated PATH `agy` silently lost features (usage limits need 1.5.22+).
+
+**What.** `Drivers/AntigravityDriver.ts`: when the probe resolves an executable outside the managed
+`versions/` directory, it forks the (rate-limited, on-demand) release manifest check and exposes a
+native `update` action (`<agy> update`, lock `antigravity-native`). The advisory compares the
+last-handshake version with the manifest release, so the generic settings badge, update button and
+launch notification apply. `afterUpdate` reads `<agy> --version` once (the probe never spawns agy) so
+post-update verification sees the new version. Never switch a PATH user to the managed runtime: agfix
+would not patch it. Test: "offers `agy update` for a PATH agy…" in `AntigravityDriver.test.ts`.
+
 ## Non-product files in the delta
 
 - `README.md` — fork section.
