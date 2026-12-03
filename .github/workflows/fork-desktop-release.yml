@@ -189,7 +189,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.bundle.outputs.version }}
         run: |
           set -euo pipefail
-          node scripts/merge-release-update-manifests.ts release-assets
+          node scripts/merge-release-update-manifests.ts --allow-partial release-assets
           cd release-assets
           rm -f builder-debug*.yml
           sha256sum -- * > SHA256SUMS

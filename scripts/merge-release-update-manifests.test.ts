@@ -80,4 +80,30 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
       assert.include(String(exit), `Incomplete ${platform} updater manifests`);
     }),
   );
+
+  it.effect("allows single-architecture manifests when allowPartial is enabled", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "merge-release-update-manifests-partial-",
+      });
+      yield* fs.writeFileString(
+        path.join(releaseAssetsDir, "latest-mac.yml"),
+        manifest("T3-Code-1.2.3-arm64.zip"),
+      );
+      yield* fs.writeFileString(
+        path.join(releaseAssetsDir, "latest-win-x64.yml"),
+        manifest("T3-Code-1.2.3-x64.exe"),
+      );
+
+      yield* mergeReleaseUpdateManifestFiles(releaseAssetsDir, { allowPartial: true });
+
+      const mac = yield* fs.readFileString(path.join(releaseAssetsDir, "latest-mac.yml"));
+      const win = yield* fs.readFileString(path.join(releaseAssetsDir, "latest.yml"));
+      assert.include(mac, "T3-Code-1.2.3-arm64.zip");
+      assert.include(win, "T3-Code-1.2.3-x64.exe");
+      assert.isFalse(yield* fs.exists(path.join(releaseAssetsDir, "latest-win-x64.yml")));
+    }),
+  );
 });

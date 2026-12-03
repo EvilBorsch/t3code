@@ -5,14 +5,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { Argument, Command } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 
 import { mergeUpdateManifestFiles, type UpdateManifestPlatform } from "./merge-update-manifests.ts";
 
 interface ReleaseUpdateManifestMerge {
   readonly platform: UpdateManifestPlatform;
   readonly primary: string;
-  readonly secondary: string;
+  readonly secondary: string | undefined;
   readonly output: string;
 }
 
@@ -20,9 +20,15 @@ function pairArchitectures(
   platformLabel: string,
   arm64: ReadonlyMap<string, string>,
   x64: ReadonlyMap<string, string>,
-): ReadonlyArray<{ readonly channel: string; readonly arm64: string; readonly x64: string }> {
+  allowPartial: boolean,
+): ReadonlyArray<{
+  readonly channel: string;
+  readonly arm64: string | undefined;
+  readonly x64: string | undefined;
+}> {
   const channels = new Set([...arm64.keys(), ...x64.keys()]);
   if (channels.size === 0) {
+    if (allowPartial) return [];
     throw new Error(
       `Incomplete ${platformLabel} updater manifests: no architecture manifests found.`,
     );
@@ -30,7 +36,7 @@ function pairArchitectures(
   return [...channels].toSorted().map((channel) => {
     const arm64Manifest = arm64.get(channel);
     const x64Manifest = x64.get(channel);
-    if (arm64Manifest === undefined || x64Manifest === undefined) {
+    if (!allowPartial && (arm64Manifest === undefined || x64Manifest === undefined)) {
       const missing = arm64Manifest === undefined ? "arm64" : "x64";
       throw new Error(
         `Incomplete ${platformLabel} updater manifests: ${channel} is missing its ${missing} manifest.`,
@@ -42,6 +48,7 @@ function pairArchitectures(
 
 function planReleaseUpdateManifestMerges(
   fileNames: ReadonlyArray<string>,
+  allowPartial: boolean,
 ): ReadonlyArray<ReleaseUpdateManifestMerge> {
   const macArm64 = new Map<string, string>();
   const macX64 = new Map<string, string>();
@@ -70,19 +77,19 @@ function planReleaseUpdateManifestMerges(
   // electron-builder names the macOS arm64 manifest without an arch suffix,
   // so the merged macOS feed keeps that name; Windows gets `<channel>.yml`.
   return [
-    ...pairArchitectures("macOS", macArm64, macX64).map(
-      ({ arm64, x64 }): ReleaseUpdateManifestMerge => ({
+    ...pairArchitectures("macOS", macArm64, macX64, allowPartial).map(
+      ({ channel, arm64, x64 }): ReleaseUpdateManifestMerge => ({
         platform: "mac",
-        primary: arm64,
-        secondary: x64,
-        output: arm64,
+        primary: arm64 ?? x64!,
+        secondary: arm64 !== undefined ? x64 : undefined,
+        output: `${channel}-mac.yml`,
       }),
     ),
-    ...pairArchitectures("Windows", winArm64, winX64).map(
+    ...pairArchitectures("Windows", winArm64, winX64, allowPartial).map(
       ({ channel, arm64, x64 }): ReleaseUpdateManifestMerge => ({
         platform: "win",
-        primary: x64,
-        secondary: arm64,
+        primary: x64 ?? arm64!,
+        secondary: x64 !== undefined ? arm64 : undefined,
         output: `${channel}.yml`,
       }),
     ),
@@ -90,18 +97,24 @@ function planReleaseUpdateManifestMerges(
 }
 
 export const mergeReleaseUpdateManifestFiles = Effect.fn("mergeReleaseUpdateManifestFiles")(
-  function* (releaseAssetsDirArg: string) {
+  function* (releaseAssetsDirArg: string, options?: { readonly allowPartial?: boolean }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const releaseAssetsDir = path.resolve(releaseAssetsDirArg);
-    const plans = planReleaseUpdateManifestMerges(yield* fs.readDirectory(releaseAssetsDir));
+    const plans = planReleaseUpdateManifestMerges(
+      yield* fs.readDirectory(releaseAssetsDir),
+      options?.allowPartial ?? false,
+    );
 
     yield* Effect.forEach(
       plans,
       (plan) => {
         const primary = path.join(releaseAssetsDir, plan.primary);
-        const secondary = path.join(releaseAssetsDir, plan.secondary);
         const output = path.join(releaseAssetsDir, plan.output);
+        if (plan.secondary === undefined) {
+          return primary === output ? Effect.void : fs.rename(primary, output);
+        }
+        const secondary = path.join(releaseAssetsDir, plan.secondary);
         return mergeUpdateManifestFiles(plan.platform, primary, secondary, output).pipe(
           Effect.andThen(
             Effect.forEach(
@@ -123,8 +136,15 @@ export const mergeReleaseUpdateManifestsCommand = Command.make(
     releaseAssetsDir: Argument.String("release-assets-dir").pipe(
       Argument.withDescription("Directory containing every desktop release artifact."),
     ),
+    allowPartial: Flag.Boolean("allow-partial").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Allow single-architecture macOS or Windows releases (e.g. fork builds).",
+      ),
+    ),
   },
-  ({ releaseAssetsDir }) => mergeReleaseUpdateManifestFiles(releaseAssetsDir),
+  ({ releaseAssetsDir, allowPartial }) =>
+    mergeReleaseUpdateManifestFiles(releaseAssetsDir, { allowPartial }),
 ).pipe(
   Command.withDescription("Require and merge complete arm64/x64 desktop updater manifest pairs."),
 );
