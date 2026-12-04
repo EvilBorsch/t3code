@@ -8,6 +8,7 @@ import { selectDesktopRuntimeExternalDependencies } from "./desktop-external-pac
 
 export const HOT_BUNDLE_SCHEMA_VERSION = 1 as const;
 export const HOT_BUNDLE_MANIFEST_ASSET = "t3-hot-bundle.json";
+const HOT_BUNDLE_SHELL_LOADER_VERSION = 2;
 
 export function hotBundleAssetName(version: string): string {
   return `t3-hot-bundle-${version}.tar.gz`;
@@ -38,6 +39,7 @@ export function computeShellAbiHash(repoRoot: string): string {
   const serverDeps = serverPkg.dependencies ?? {};
   const payload = {
     hotBundleSchemaVersion: HOT_BUNDLE_SCHEMA_VERSION,
+    shellLoaderVersion: HOT_BUNDLE_SHELL_LOADER_VERSION,
     electron: desktopDeps.electron ?? "",
     desktopExternals: sortedEntries(selectDesktopRuntimeExternalDependencies(desktopDeps)),
     serverExternals: sortedEntries(selectCliRuntimeExternalDependencies(serverDeps)),

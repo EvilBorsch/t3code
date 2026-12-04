@@ -1186,7 +1186,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("probes fff through the packaged Windows primary instead of helper executables", () => {
+  it.effect("probes fff from a detached server using the packaged Windows primary", () => {
     const commands: Array<{
       readonly command: string;
       readonly args: ReadonlyArray<string>;
@@ -1223,18 +1223,20 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           primaryProbe.command,
           path.join(fixture.packagedAppDir, fixture.appExecutableName),
         );
-        assert.deepStrictEqual(primaryProbe.args.slice(0, 3), [
+        assert.deepStrictEqual(primaryProbe.args.slice(0, 5), [
           "--no-global-search-paths",
+          "--require",
+          path.join(
+            fixture.packagedAppDir,
+            "resources/app.asar/apps/desktop/dist-electron/compileCache.cjs",
+          ),
           "--input-type=module",
           "--eval",
         ]);
-        assert.include(primaryProbe.args[3], "FileFinder.create");
+        assert.include(primaryProbe.args[5], "FileFinder.create");
         assert.equal(
-          primaryProbe.args[4],
-          path.join(
-            fixture.packagedAppDir,
-            "resources/server.asar/node_modules/@ff-labs/fff-node/dist/index.js",
-          ),
+          primaryProbe.options.env?.T3CODE_HOT_BUNDLE_SHELL_SERVER_ROOT,
+          path.join(fixture.packagedAppDir, "resources/server.asar"),
         );
         assert.equal(primaryProbe.options.cwd, fixture.packagedAppDir);
         assert.equal(primaryProbe.options.env?.NODE_PATH, "");

@@ -18,7 +18,8 @@ interface NodeModuleInternal {
 }
 
 function appendShellModulePaths(directories: ReadonlyArray<string>): void {
-  const mod = NodeModule as unknown as NodeModuleInternal;
+  // Нужен сам CommonJS Module: запись в объект пространства имён не меняет загрузчик.
+  const mod = NodeModule.Module as unknown as NodeModuleInternal;
   const original = mod._nodeModulePaths;
   mod._nodeModulePaths = function patchedNodeModulePaths(from: string): string[] {
     const resolved = original.call(this, from);

@@ -31,7 +31,8 @@ try {
       NodePath.join(shellServerRoot, "node_modules"),
       NodePath.join(shellServerRoot, "apps", "server", "node_modules"),
     ];
-    const mod = NodeModule as unknown as NodeModuleInternal;
+    // createRequire использует пути CommonJS. Смена parentURL в resolve-хуке их не меняет.
+    const mod = NodeModule.Module as unknown as NodeModuleInternal;
     const original = mod._nodeModulePaths;
     mod._nodeModulePaths = function patchedServerNodeModulePaths(from: string): string[] {
       const resolved = original.call(this, from);

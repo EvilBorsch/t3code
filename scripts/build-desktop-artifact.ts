@@ -598,10 +598,10 @@ const BUNDLE_SELF_CHECK_TIMEOUT = Duration.seconds(120);
 const WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT = Duration.seconds(30);
 
 const WINDOWS_PRIMARY_FFF_PROBE_SOURCE = `
+const { createRequire } = await import("node:module");
 const { join } = await import("node:path");
-const { pathToFileURL } = await import("node:url");
-const { FileFinder } = await import(pathToFileURL(process.argv[1]).href);
-const probeRoot = process.argv[2];
+const probeRoot = process.argv[1];
+const { FileFinder } = createRequire(join(probeRoot, "apps/server/dist/bin.mjs"))("@ff-labs/fff-node");
 const result = FileFinder.create({
   basePath: probeRoot,
   frecencyDbPath: join(probeRoot, "frecency.mdb"),
@@ -3283,7 +3283,10 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   const probeRoot = yield* fs.makeTempDirectoryScoped({
     prefix: "t3code-windows-primary-native-probe-",
   });
-  const fffEntryPath = path.join(input.asarPath, "node_modules/@ff-labs/fff-node/dist/index.js");
+  const compileCachePath = path.join(
+    input.packagedAppDir,
+    "resources/app.asar/apps/desktop/dist-electron/compileCache.cjs",
+  );
   const probeEnv = { ...process.env };
   delete probeEnv.ELECTRON_NO_ASAR;
   delete probeEnv.NODE_OPTIONS;
@@ -3293,10 +3296,11 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
       executablePath,
       [
         "--no-global-search-paths",
+        "--require",
+        compileCachePath,
         "--input-type=module",
         "--eval",
         WINDOWS_PRIMARY_FFF_PROBE_SOURCE,
-        fffEntryPath,
         probeRoot,
       ],
       {
@@ -3307,6 +3311,7 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
           ...probeEnv,
           ELECTRON_RUN_AS_NODE: "1",
           NODE_PATH: "",
+          T3CODE_HOT_BUNDLE_SHELL_SERVER_ROOT: input.asarPath,
         },
       },
     ),
