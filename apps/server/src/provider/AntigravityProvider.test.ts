@@ -1201,6 +1201,37 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* republished)?.usageLimits).toEqual(failed);
     }),
   );
+
+  it.effect("refreshUsage bypasses the periodic throttle and publishes fresh limits", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const usage = yield* Ref.make<ServerProviderUsageLimits>({
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
+      });
+      const harness = yield* makeHarness({
+        probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+      });
+      const firstPublished = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 10,
+      );
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* firstPublished)?.usageLimits?.windows[0]?.usedPercent).toBe(10);
+      expect(yield* Ref.get(reads)).toBe(1);
+
+      yield* Ref.set(usage, {
+        checkedAt: "2026-10-09T12:01:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 35 }],
+      });
+      const secondPublished = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 35,
+      );
+      yield* harness.provider.snapshot.refreshUsage ?? Effect.void;
+      expect((yield* secondPublished)?.usageLimits?.windows[0]?.usedPercent).toBe(35);
+      expect(yield* Ref.get(reads)).toBe(2);
+    }),
+  );
 });
 
 it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {

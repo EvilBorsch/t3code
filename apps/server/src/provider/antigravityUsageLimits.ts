@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -59,6 +60,9 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const decodeAcpAuthState = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ methodId: Schema.optional(Schema.String) })),
+);
 
 const WINDOWS: Record<
   string,
@@ -127,11 +131,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const caBundlePath = yield* resolveAntigravityCaBundle(
-    yield* HostProcess.Platform,
-    input.environment,
-  );
+  const platform = yield* HostProcess.Platform;
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const authStatePath = path.join(
+    input.profileDirectory,
+    "antigravity-acp",
+    "cache",
+    "acp-auth-state.json",
+  );
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
@@ -146,13 +154,26 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    if (!(yield* fs.exists(tokenPath))) {
+    const hasTokenFile = yield* fs.exists(tokenPath);
+    if (!hasTokenFile) {
       yield* fs.remove(usageTokenPath, { force: true });
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      // На macOS agy хранит OAuth-токен в Keychain даже с SSH_CONNECTION, поэтому проверяем acp-auth-state.json.
+      const hasMacKeyringAuth =
+        platform === "darwin" &&
+        (yield* fs.readFileString(authStatePath).pipe(
+          Effect.map(
+            (contents) =>
+              Option.getOrUndefined(decodeAcpAuthState(contents))?.methodId === input.authMethod,
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (!hasMacKeyringAuth) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
     }
     const executable = yield* input.executable;
     if (
@@ -165,16 +186,30 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
-    // Copy each time so the read follows the instance's current sign-in, not an older account.
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
+    if (hasTokenFile) {
+      // Copy each time so the read follows the instance's current sign-in, not an older account.
+      yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+      yield* fs.copyFile(tokenPath, usageTokenPath);
+      yield* fs.chmod(usageTokenPath, 0o600);
+    } else {
+      yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o700 });
+    }
+    // Без файла токена сохраняем реальный HOME, иначе macOS Security.framework не найдёт login.keychain-db.
+    const env = antigravityUsageEnvironment(
+      input.environment,
+      hasTokenFile ? usageHome : undefined,
+      caBundlePath,
+    );
+    const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
+      env,
+      extendEnv: false,
+    }).pipe(Effect.provideService(HostProcess.Platform, platform));
     const child = yield* spawner.spawn(
-      ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+      ChildProcess.make(resolved.command, resolved.args, {
         cwd: usageHome,
-        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
+        env,
         extendEnv: false,
-        shell: false,
+        shell: resolved.shell,
         stdin: "ignore",
       }),
     );

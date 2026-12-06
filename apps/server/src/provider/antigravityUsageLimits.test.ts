@@ -65,6 +65,9 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly authStateMethod?: string;
+  readonly platform?: NodeJS.Platform;
+  readonly environment?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -77,18 +80,29 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       "instance-token",
     );
   }
+  if (input.authStateMethod !== undefined) {
+    const cacheDir = path.join(profileDirectory, "antigravity-acp", "cache");
+    yield* fs.makeDirectory(cacheDir, { recursive: true });
+    yield* fs.writeFileString(
+      path.join(cacheDir, "acp-auth-state.json"),
+      JSON.stringify({ methodId: input.authStateMethod }),
+    );
+  }
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
-  const usage = yield* makeAntigravityUsageProbe({
+  const makeProbe = makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment: input.environment ?? { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
+  const usage = yield* input.platform
+    ? Effect.provideService(makeProbe, HostProcess.Platform, input.platform)
+    : makeProbe;
   return yield* usage.probe;
 });
 
@@ -175,6 +189,47 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const limits = yield* probeWith({ script: "exit 9", signedIn: false });
+        expect(limits.unavailable).toEqual({
+          reason: "unsupported",
+          message: "Sign in with Google to see Antigravity limits.",
+        });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("reads macOS keychain limits with real HOME when the profile has no token file", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          platform: "darwin",
+          signedIn: false,
+          authStateMethod: "oauth-personal",
+          environment: { HOME: "/Users/real-home", PATH: "/usr/bin:/bin" },
+          script: [
+            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$HOME" = "/Users/real-home" ] || exit 8`,
+            `[ -z "$SSH_CONNECTION" ] || exit 7`,
+            `[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = "true" ] || exit 6`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.map((window) => window.id)).toEqual([
+          "3p-5h",
+          "gemini-5h",
+          "gemini-weekly",
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("does not fall back to keychain on Linux when the token file is missing", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          platform: "linux",
+          signedIn: false,
+          authStateMethod: "oauth-personal",
+          script: "exit 9",
+        });
         expect(limits.unavailable).toEqual({
           reason: "unsupported",
           message: "Sign in with Google to see Antigravity limits.",

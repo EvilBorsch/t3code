@@ -35,6 +35,7 @@ function provider(input: {
   readonly updateCommand?: string | null;
   readonly updateState?: ServerProvider["updateState"];
   readonly advisoryStatus?: NonNullable<ServerProvider["versionAdvisory"]>["status"];
+  readonly compatibilityAdvisory?: ServerProvider["compatibilityAdvisory"];
 }): ServerProvider {
   const result: ServerProvider = {
     instanceId: input.instanceId ?? instanceId(String(input.driver)),
@@ -48,6 +49,7 @@ function provider(input: {
     models: [],
     slashCommands: [],
     skills: [],
+    ...(input.compatibilityAdvisory ? { compatibilityAdvisory: input.compatibilityAdvisory } : {}),
     versionAdvisory: {
       status: input.advisoryStatus ?? "behind_latest",
       currentVersion: input.version ?? "1.0.0",
@@ -147,6 +149,40 @@ describe("provider update launch notification logic", () => {
     expect(canOneClickUpdateProviderCandidate(manual, [manual])).toBe(false);
     expect(isProviderSettingsUpdateCandidate(candidate)).toBe(true);
     expect(isProviderSettingsUpdateCandidate(manual)).toBe(false);
+  });
+
+  it("offers one-click update in settings for a compatibility warning even when update checks are off", () => {
+    const outdatedWithWarning = provider({
+      driver: driver("antigravity"),
+      version: "1.5.20",
+      latestVersion: null,
+      advisoryStatus: "unknown",
+      canUpdate: true,
+      updateCommand: "/Users/dev/.local/bin/agy update",
+      compatibilityAdvisory: {
+        status: "graceful",
+        message: "Update Antigravity to 1.5.22+ for usage limits.",
+        recommendedVersion: null,
+        recommendedRange: ">=1.5.22 <2",
+      },
+    });
+    const supportedChecksOff = provider({
+      driver: driver("antigravity"),
+      version: "1.5.25",
+      latestVersion: null,
+      advisoryStatus: "unknown",
+      canUpdate: true,
+      updateCommand: "/Users/dev/.local/bin/agy update",
+      compatibilityAdvisory: {
+        status: "supported",
+        message: null,
+        recommendedVersion: null,
+        recommendedRange: ">=1.5.22 <2",
+      },
+    });
+
+    expect(isProviderSettingsUpdateCandidate(outdatedWithWarning)).toBe(true);
+    expect(isProviderSettingsUpdateCandidate(supportedChecksOff)).toBe(false);
   });
 
   it("keeps the inline update action available while a provider update is already running", () => {

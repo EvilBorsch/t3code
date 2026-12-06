@@ -149,12 +149,17 @@ export function collectProviderUpdateCandidates(
 export function isProviderSettingsUpdateCandidate(
   provider: ServerProvider,
 ): provider is ProviderSettingsUpdateCandidate {
+  const compatibilityNeedsUpdate =
+    provider.compatibilityAdvisory?.status === "graceful" ||
+    provider.compatibilityAdvisory?.status === "unsupported" ||
+    provider.compatibilityAdvisory?.status === "broken";
   return (
     provider.enabled &&
     provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
     provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
-    provider.versionAdvisory?.status === "behind_latest" &&
-    provider.versionAdvisory.canUpdate === true
+    provider.versionAdvisory?.canUpdate === true &&
+    (provider.versionAdvisory.status === "behind_latest" ||
+      (compatibilityNeedsUpdate && provider.versionAdvisory.status !== "current"))
   );
 }
 

@@ -686,7 +686,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: {
+      ...managed,
+      getSnapshot,
+      // Явное обновление лимитов не должно пропускаться из-за 5-минутного троттлинга фоновых проверок.
+      refreshUsage: Effect.sync(() => {
+        lastUsageReadAt = undefined;
+      }).pipe(Effect.andThen(managed.refreshUsage ?? Effect.void)),
+    },
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

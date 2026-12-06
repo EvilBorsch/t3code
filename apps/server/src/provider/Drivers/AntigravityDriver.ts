@@ -124,6 +124,15 @@ interface ExternalAntigravityRuntime {
   readonly environment: NodeJS.ProcessEnv;
 }
 
+// Раннер мерджит env с окружением хоста, поэтому запрет автообновления явно сбрасываем через undefined.
+function antigravityPathUpdateEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: undefined };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === "AGY_CLI_DISABLE_AUTO_UPDATE") next[key] = undefined;
+  }
+  return next;
+}
+
 /**
  * The managed runtime can only move to the release the installation offers, so any other
  * version is behind it, the same rule as the setup section's update button.
@@ -142,7 +151,7 @@ function antigravityMaintenanceCapabilities(
       updateArgs: ["update"],
       updateLockKey: external ? `${DRIVER}-native` : null,
       latestVersion: external?.latestVersion ?? null,
-      ...(external ? { env: external.environment } : {}),
+      ...(external ? { env: antigravityPathUpdateEnv(external.environment) } : {}),
     });
   }
   return {
@@ -164,7 +173,11 @@ function withVersionAdvisory(
   const capabilities = antigravityMaintenanceCapabilities(state, run, external);
   const currentVersion = state?.installedVersion ?? (external ? snapshot.version : null);
   const latestVersion = capabilities.latestVersion ?? null;
-  if (currentVersion == null || latestVersion === null) return snapshot;
+  if (state?.installedVersion != null) {
+    if (latestVersion === null) return snapshot;
+  } else if (external === undefined || (currentVersion == null && latestVersion === null)) {
+    return snapshot;
+  }
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
@@ -363,11 +376,19 @@ export const AntigravityDriver: ProviderDriver<
             },
       ),
     );
-    const resolveMaintenance = Effect.all([managedRuntimeState, externalRuntime]).pipe(
-      Effect.map(([state, external]) =>
-        antigravityMaintenanceCapabilities(state, updateManagedRuntime, external),
-      ),
-    );
+    const resolveMaintenance = Effect.gen(function* () {
+      const state = yield* managedRuntimeState;
+      if (state?.installedVersion == null && externalExecutablePath === undefined) {
+        const resolved = yield* installation
+          .resolve(settings.binaryPath, processEnvironment)
+          .pipe(Effect.option);
+        if (Option.isSome(resolved) && resolved.value.managedVersionDirectory === null) {
+          externalExecutablePath = resolved.value.executablePath;
+        }
+      }
+      const external = yield* externalRuntime;
+      return antigravityMaintenanceCapabilities(state, updateManagedRuntime, external);
+    });
     const classifyModels = (draft: ServerProviderDraft) =>
       Effect.all([currentCatalog, managedRuntimeState, externalRuntime, updateChecksEnabled]).pipe(
         Effect.map(([catalog, state, external, checksEnabled]) =>
@@ -375,7 +396,11 @@ export const AntigravityDriver: ProviderDriver<
             stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
             checksEnabled ? state : undefined,
             updateManagedRuntime,
-            checksEnabled ? external : undefined,
+            external === undefined
+              ? undefined
+              : checksEnabled
+                ? external
+                : { ...external, latestVersion: null },
           ),
         ),
       );

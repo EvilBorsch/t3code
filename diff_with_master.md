@@ -465,13 +465,23 @@ backoff, recovers, exhausts, and cancels on interrupt").
 patches only that binary and its watchdog re-patches it after updates. Upstream offers updates only for
 T3's managed runtime, so an outdated PATH `agy` silently lost features (usage limits need 1.5.22+).
 
-**What.** `Drivers/AntigravityDriver.ts`: when the probe resolves an executable outside the managed
-`versions/` directory, it forks the (rate-limited, on-demand) release manifest check and exposes a
-native `update` action (`<agy> update`, lock `antigravity-native`). The advisory compares the
-last-handshake version with the manifest release, so the generic settings badge, update button and
-launch notification apply. `afterUpdate` reads `<agy> --version` once (the probe never spawns agy) so
-post-update verification sees the new version. Never switch a PATH user to the managed runtime: agfix
-would not patch it. Test: "offers `agy update` for a PATH agy…" in `AntigravityDriver.test.ts`.
+**What.** `Drivers/AntigravityDriver.ts`: when the probe (or `resolveMaintenance`) resolves an
+executable outside the managed `versions/` directory, it forks the (rate-limited, on-demand) release
+manifest check and exposes a native `update` action (`<agy> update`, lock `antigravity-native`,
+explicitly stripping `AGY_CLI_DISABLE_AUTO_UPDATE`). The advisory compares the last-handshake
+version with the manifest release, so the generic settings badge, update button and launch
+notification apply; when `enableProviderUpdateChecks` is off, `versionAdvisory` still keeps
+`canUpdate: true` and `updateCommand` (matching Claude/Codex/OpenCode), and
+`ProviderUpdateLaunchNotification.logic.ts` keeps one-click updates clickable when
+`compatibilityAdvisory` reports an outdated/unsupported version. `afterUpdate` reads
+`<agy> --version` once (the probe never spawns agy) so post-update verification sees the new
+version. Never switch a PATH user to the managed runtime: agfix would not patch it. On macOS,
+`antigravityUsageLimits.ts` also falls back to reading `agy usage --json` with the user's real
+`HOME` when `antigravity-oauth-token` is absent but `cache/acp-auth-state.json` records an OAuth
+sign-in (since macOS `agy` authenticates via Keychain even under `SSH_CONNECTION`), and
+`AntigravityProvider.ts` resets the 5-minute usage throttle on explicit `refreshUsage`. Tests in
+`AntigravityDriver.test.ts`, `antigravityUsageLimits.test.ts`, `AntigravityProvider.test.ts`, and
+`ProviderUpdateLaunchNotification.logic.test.ts`.
 
 ## Non-product files in the delta
 

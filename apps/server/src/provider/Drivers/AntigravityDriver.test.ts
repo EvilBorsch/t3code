@@ -478,6 +478,72 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps `agy update` available for a PATH agy when update checks are off and strips AGY_CLI_DISABLE_AUTO_UPDATE",
+    () =>
+      Effect.gen(function* () {
+        const nodePath = yield* HostProcess.ExecutablePath;
+        const host = yield* ProviderHost.ProviderHost;
+        const baseSettings = yield* host.settings.get;
+        const settingsRef = yield* SubscriptionRef.make({
+          ...baseSettings,
+          enableProviderUpdateChecks: false,
+        });
+        const h = yield* makeHarness({
+          pathRuntime: true,
+          installState: { ...noManagedRuntime, version: "1.5.25" },
+          environment: [{ name: "AGY_CLI_DISABLE_AUTO_UPDATE", value: "true" }],
+          statusCache: (instanceId) =>
+            ({
+              instanceId,
+              driver: ProviderDriverKind.make("antigravity"),
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated", type: "oauth-personal" },
+              checkedAt: "2026-12-06T00:00:00.000Z",
+              version: "1.5.20",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            }) satisfies ServerProvider,
+        }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            settings: {
+              ...host.settings,
+              get: SubscriptionRef.get(settingsRef),
+              changes: SubscriptionRef.changes(settingsRef),
+            },
+          }),
+        );
+        h.controls.selected = {
+          executablePath: nodePath,
+          source: "path",
+          version: null,
+          managedVersionDirectory: null,
+        };
+
+        // Даже до первого probe обслуживание знает про PATH agy и убирает запрет автообновления.
+        const beforeProbe = yield* h.instance.snapshot.resolveMaintenance({ fresh: true });
+        expect(beforeProbe.update).toMatchObject({
+          executable: nodePath,
+          args: ["update"],
+          lockKey: "antigravity-native",
+        });
+        expect(beforeProbe.update?.env?.AGY_CLI_DISABLE_AUTO_UPDATE).toBeUndefined();
+
+        const snapshot = yield* h.instance.snapshot.refresh;
+        expect(snapshot.versionAdvisory).toMatchObject({
+          status: "unknown",
+          currentVersion: "1.5.20",
+          latestVersion: null,
+          canUpdate: true,
+        });
+        expect(snapshot.versionAdvisory?.updateCommand).toContain("update");
+      }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "reports an incompatible managed runtime during a health check",
     () =>
