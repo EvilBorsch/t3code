@@ -308,9 +308,29 @@ const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
   ["config", "skills.json"],
+  ["config", "mcp_config.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real ~/.gemini. */
+const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeJsonObject = Schema.decodeUnknownOption(JsonObject);
+
+function isEmptyMcpConfigPlaceholder(content: string): boolean {
+  if (content.trim().length === 0) return true;
+  const decoded = decodeJsonObject(content);
+  if (Option.isNone(decoded)) return false;
+  const keys = Object.keys(decoded.value);
+  if (keys.length === 0) return true;
+  if (keys.length !== 1 || keys[0] !== "mcpServers") return false;
+  const servers = decoded.value.mcpServers;
+  return (
+    typeof servers === "object" &&
+    servers !== null &&
+    !Array.isArray(servers) &&
+    Object.keys(servers).length === 0
+  );
+}
+
+/** Private GEMINI_HOME isolates credentials/hooks; link global skills, rules, and MCP config from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -350,16 +370,28 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       const existing = yield* fs.readLink(link).pipe(
         Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        // An empty folder is the harness's placeholder from a launch without the link.
-        // rmdir refuses a non-empty folder, so content added meanwhile is never deleted.
+        // An empty folder is the harness's placeholder from a launch without the link;
+        // likewise an empty or identical mcp_config.json file can be safely replaced by the link.
         Effect.catch((error) =>
-          Effect.tryPromise({
-            try: () => NodeFSP.rmdir(link),
-            catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
-          }).pipe(
-            Effect.as(undefined),
-            Effect.mapError(() => error),
-          ),
+          type === "file"
+            ? Effect.gen(function* () {
+                const current = yield* fs.readFileString(link);
+                const source = yield* fs.readFileString(target);
+                const isReplaceable =
+                  current === source ||
+                  (path.basename(link) === "mcp_config.json" &&
+                    isEmptyMcpConfigPlaceholder(current));
+                if (!isReplaceable) return yield* error;
+                yield* fs.remove(link);
+                return undefined;
+              }).pipe(Effect.mapError(() => error))
+            : Effect.tryPromise({
+                try: () => NodeFSP.rmdir(link),
+                catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
+              }).pipe(
+                Effect.as(undefined),
+                Effect.mapError(() => error),
+              ),
         ),
       );
       if (existing === target) return;
@@ -408,13 +440,22 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
         const current = yield* readOptional(link);
-        if (current !== undefined && current !== copies[key]) {
+        const source = yield* readOptional(target);
+        if (source === undefined) {
+          if (current !== undefined && current === copies[key]) yield* fs.remove(link);
           delete copies[key];
           return;
         }
-        const source = yield* readOptional(target);
-        if (source === undefined) {
-          if (current !== undefined) yield* fs.remove(link);
+        const isPlaceholder =
+          key === "config/mcp_config.json" &&
+          current !== undefined &&
+          isEmptyMcpConfigPlaceholder(current);
+        if (
+          current !== undefined &&
+          current !== copies[key] &&
+          current !== source &&
+          !isPlaceholder
+        ) {
           delete copies[key];
           return;
         }

@@ -483,6 +483,20 @@ sign-in (since macOS `agy` authenticates via Keychain even under `SSH_CONNECTION
 `AntigravityDriver.test.ts`, `antigravityUsageLimits.test.ts`, `AntigravityProvider.test.ts`, and
 `ProviderUpdateLaunchNotification.logic.test.ts`.
 
+## 23. Antigravity inherits global CLI MCP config
+
+**Why.** Claude Code, Codex, and OpenCode already inherit MCP servers configured in their CLI homes,
+whereas upstream's isolated `GEMINI_HOME` linked/copied only `skills`, `plugins`, `AGENTS.md`,
+`GEMINI.md`, and `config/skills.json`, leaving `~/.gemini/config/mcp_config.json` out.
+
+**What.** `apps/server/src/provider/antigravityAuthSupport.ts`: adds `["config", "mcp_config.json"]`
+to `antigravityUserConfigFiles` so `prepareAntigravityProfile` symlinks it on POSIX (macOS/Linux)
+and copies it on Windows alongside the other global user config files (while keeping text-generation
+temp profiles isolated). On both POSIX and Windows, an untracked profile `mcp_config.json` that is
+an empty placeholder (`""`, `"{}"`, `{"mcpServers":{}}`) or identical to `~/.gemini` is replaced/adopted
+so existing profiles receive CLI MCP updates while customized profile-owned files stay untouched.
+Tests in `antigravityAuthSupport.test.ts`.
+
 ## Non-product files in the delta
 
 - `README.md` — fork section.
