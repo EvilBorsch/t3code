@@ -1232,6 +1232,113 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect(yield* Ref.get(reads)).toBe(2);
     }),
   );
+
+  it.effect(
+    "retries immediately on refresh after an initial probeFailed without waiting 5 minutes",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* Ref.make(0);
+        const usage = yield* Ref.make<ServerProviderUsageLimits>({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        });
+        const harness = yield* makeHarness({
+          probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+        });
+        const failedPublished = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.unavailable?.reason === "probeFailed",
+        );
+        yield* harness.initialize;
+        expect((yield* failedPublished)?.usageLimits?.unavailable?.reason).toBe("probeFailed");
+        expect(yield* Ref.get(reads)).toBe(1);
+
+        yield* Ref.set(usage, {
+          checkedAt: "2026-10-09T12:00:10.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 12 },
+          ],
+        });
+        const recovered = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 12,
+        );
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        yield* harness.provider.snapshot.refresh;
+        expect((yield* recovered)?.usageLimits?.windows[0]?.usedPercent).toBe(12);
+        expect(yield* Ref.get(reads)).toBe(2);
+      }),
+  );
+
+  it.effect("bypasses the 5-minute throttle on refresh when a usage window has already reset", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const usage = yield* Ref.make<ServerProviderUsageLimits>({
+        checkedAt: "1970-01-01T00:00:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 80,
+            resetsAt: "1970-01-01T00:01:00.000Z",
+          },
+        ],
+      });
+      const harness = yield* makeHarness({
+        probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+      });
+      const firstPublished = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 80,
+      );
+      yield* harness.initialize;
+      expect((yield* firstPublished)?.usageLimits?.windows[0]?.usedPercent).toBe(80);
+      expect(yield* Ref.get(reads)).toBe(1);
+
+      yield* TestClock.adjust("2 minutes");
+      yield* Ref.set(usage, {
+        checkedAt: "1970-01-01T00:02:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 5,
+            resetsAt: "1970-01-01T05:02:00.000Z",
+          },
+        ],
+      });
+      const freshPublished = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 5,
+      );
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* harness.provider.snapshot.refresh;
+      expect((yield* freshPublished)?.usageLimits?.windows[0]?.usedPercent).toBe(5);
+      expect(yield* Ref.get(reads)).toBe(2);
+    }),
+  );
+
+  it.effect("refreshUsage fetches limits even when usageLimits is initially undefined", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        probeUsage: Ref.update(reads, (count) => count + 1).pipe(
+          Effect.as({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            windows: [
+              { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 18 },
+            ],
+          }),
+        ),
+      });
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const published = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 18,
+      );
+      yield* harness.provider.snapshot.refreshUsage ?? Effect.void;
+      expect((yield* published)?.usageLimits?.windows[0]?.usedPercent).toBe(18);
+      expect(yield* Ref.get(reads)).toBe(1);
+    }),
+  );
 });
 
 it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {

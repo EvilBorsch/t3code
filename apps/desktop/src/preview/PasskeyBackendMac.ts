@@ -3,6 +3,7 @@ import { getPublicSuffix } from "tldts";
 import type { PasskeyBackend, PasskeyCeremonyContext } from "./PasskeyBackend.ts";
 import { authenticatorDataFromAttestation } from "./PasskeyAttestation.ts";
 import type { PasskeyCeremonyResult } from "./PasskeyBridge.ts";
+import { loadPackagedModule } from "../updates/loadPackagedModule.ts";
 
 const ES256 = -7;
 
@@ -12,7 +13,7 @@ const isPublicSuffix = (domain: string) =>
 
 // Loaded only once a ceremony runs: the module and its native addon ship on macOS alone.
 const nativeOptions = async (context: PasskeyCeremonyContext) => ({
-  webauthn: await import("electron-webauthn"),
+  webauthn: await loadPackagedModule("electron-webauthn", () => import("electron-webauthn")),
   options: {
     currentOrigin: context.origin,
     topFrameOrigin: context.origin,

@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import { loadPackagedModule } from "../updates/loadPackagedModule.ts";
 
 type FoundPolicy = Effect.Success<ReturnType<typeof readManagedPolicy>>;
 const isManagedPolicyFileError = Schema.is(ManagedPolicyFileError);
@@ -47,7 +48,9 @@ export const layer = Layer.effect(
     );
     return DesktopManagedPolicy.of({ read });
   }),
-).pipe(Layer.provide(layerWindowsRegistry(() => import("ffi-rs"))));
+).pipe(
+  Layer.provide(layerWindowsRegistry(() => loadPackagedModule("ffi-rs", () => import("ffi-rs")))),
+);
 
 /** A machine with `policy` deployed, one whose policy cannot be used, or none. */
 export const layerTest = (policy?: ManagedPolicyDocument | ManagedPolicyFileError) =>

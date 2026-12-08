@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { LinuxBrowserSecretPath } from "./LinuxBrowserSecret.ts";
+import { loadPackagedModule } from "../../updates/loadPackagedModule.ts";
 
 const KEY_SALT = "saltysalt";
 const KEY_LENGTH = 16;
@@ -56,7 +57,7 @@ const readKeychainSecret = Effect.fn("ChromiumKeys.readKeychainSecret")(function
 ) {
   // Loading the macOS binding at startup can prevent other platforms from opening.
   const Keyring = yield* Effect.tryPromise({
-    try: () => import("@napi-rs/keyring"),
+    try: () => loadPackagedModule("@napi-rs/keyring", () => import("@napi-rs/keyring")),
     catch: (cause) => new ChromiumKeyError({ reason: "keychainUnavailable", cause }),
   });
   const secret = yield* Effect.tryPromise({

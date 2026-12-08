@@ -246,6 +246,21 @@ function antigravityRuntimeModes(
     : RUNTIME_MODES_WITHOUT_AUTO;
 }
 
+function needsImmediateUsageRefresh(
+  limits: ServerProviderUsageLimits | undefined,
+  nowMs: number,
+): boolean {
+  if (limits === undefined) return true;
+  if (limits.unavailable !== undefined) {
+    return limits.unavailable.reason === "probeFailed";
+  }
+  return limits.windows.some((window) => {
+    if (window.resetsAt === undefined) return false;
+    const resetsAtMs = Date.parse(window.resetsAt);
+    return Number.isFinite(resetsAtMs) && resetsAtMs <= nowMs;
+  });
+}
+
 export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
   settings: AntigravitySettings,
   options: AntigravityProviderOptions,
@@ -325,7 +340,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
 
-  // The quota read can take 30 seconds, so it never blocks readiness or a session start.
+  // The quota read can take 45 seconds, so it never blocks readiness or a session start.
   // One read runs at a time; sign-in and sign-out interrupt it so a stale account never lands.
   const usageRead = yield* FiberHandle.make();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
@@ -334,8 +349,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
     const now = yield* Clock.currentTimeMillis;
+    const currentLimits = (yield* SubscriptionRef.get(metadata)).draft.usageLimits;
     if (
       throttled &&
+      !needsImmediateUsageRefresh(currentLimits, now) &&
       lastUsageReadAt !== undefined &&
       now - lastUsageReadAt < USAGE_REFRESH_INTERVAL_MS
     ) {
@@ -346,16 +363,29 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       usageRead,
       options.probeUsage.pipe(
         Effect.flatMap((probed) =>
-          SubscriptionRef.update(metadata, (state) => ({
-            ...state,
-            draft: {
-              ...state.draft,
-              usageLimits: resolveUsageLimitsAfterProbe({
-                published: state.draft.usageLimits,
-                probed,
-              }),
-            },
-          })),
+          SubscriptionRef.modify(metadata, (state) => {
+            const nextLimits = resolveUsageLimitsAfterProbe({
+              published: state.draft.usageLimits,
+              probed,
+            });
+            return [
+              nextLimits,
+              {
+                ...state,
+                draft: {
+                  ...state.draft,
+                  usageLimits: nextLimits,
+                },
+              },
+            ] as const;
+          }),
+        ),
+        Effect.tap((nextLimits) =>
+          nextLimits?.unavailable?.reason === "probeFailed"
+            ? Effect.sync(() => {
+                lastUsageReadAt = undefined;
+              })
+            : Effect.void,
         ),
         // Enrichment cannot change published limits; a health check publishes them.
         Effect.andThen(
@@ -554,7 +584,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) yield* refreshUsage();
+    const now = yield* Clock.currentTimeMillis;
+    if (needsImmediateUsageRefresh(before.draft.usageLimits, now)) {
+      yield* refreshUsage();
+    } else {
+      yield* refreshUsage(true);
+    }
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
@@ -689,10 +724,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     snapshot: {
       ...managed,
       getSnapshot,
-      // Явное обновление лимитов не должно пропускаться из-за 5-минутного троттлинга фоновых проверок.
-      refreshUsage: Effect.sync(() => {
+      // Явное обновление лимитов не должно пропускаться из-за 5-минутного троттлинга фоновых проверок
+      // или отсутствия предыдущего снимка usageLimits.
+      refreshUsage: Effect.gen(function* () {
         lastUsageReadAt = undefined;
-      }).pipe(Effect.andThen(managed.refreshUsage ?? Effect.void)),
+        const current = yield* getSnapshot;
+        if (!current.enabled) return;
+        if (current.usageLimits === undefined && options.probeUsage) {
+          yield* refreshUsage(false);
+          return;
+        }
+        yield* managed.refreshUsage ?? Effect.void;
+      }),
     },
     onSessionStarted,
     onConfigOptionsUpdated,

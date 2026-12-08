@@ -73,11 +73,26 @@ const WINDOWS: Record<
 };
 
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
+function decodeAntigravityUsageStdout(stdout: string) {
+  const trimmed = stdout.trim();
+  const direct = decodeUsageOutput(trimmed);
+  if (Option.isSome(direct)) return direct;
+  // Tolerate leading or trailing CLI notices around the JSON payload.
+  const lines = trimmed.split(/\r?\n/);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]?.trim() ?? "";
+    if (!line.startsWith("{")) continue;
+    const candidate = decodeUsageOutput(line);
+    if (Option.isSome(candidate)) return candidate;
+  }
+  return Option.none();
+}
+
 function antigravityUsageOutputToLimits(
   stdout: string,
   checkedAt: string,
 ): ServerProviderUsageLimits {
-  const decoded = decodeUsageOutput(stdout.trim());
+  const decoded = decodeAntigravityUsageStdout(stdout);
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
     return makeUnavailableUsageLimits({
       checkedAt,
@@ -249,7 +264,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   return {
     probe: read.pipe(
       Effect.scoped,
-      Effect.timeout("30 seconds"),
+      Effect.timeout("45 seconds"),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
           makeUnavailableUsageLimits({

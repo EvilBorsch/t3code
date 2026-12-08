@@ -479,9 +479,28 @@ version. Never switch a PATH user to the managed runtime: agfix would not patch 
 `antigravityUsageLimits.ts` also falls back to reading `agy usage --json` with the user's real
 `HOME` when `antigravity-oauth-token` is absent but `cache/acp-auth-state.json` records an OAuth
 sign-in (since macOS `agy` authenticates via Keychain even under `SSH_CONNECTION`), and
-`AntigravityProvider.ts` resets the 5-minute usage throttle on explicit `refreshUsage`. Tests in
-`AntigravityDriver.test.ts`, `antigravityUsageLimits.test.ts`, `AntigravityProvider.test.ts`, and
+`AntigravityProvider.ts` resets the 5-minute usage throttle on explicit `refreshUsage`, bypasses the
+throttle whenever limits are missing, `probeFailed`, or contain an expired window, clears the
+throttle timestamp on `probeFailed`, and handles `snapshot.refreshUsage` even when `usageLimits` is
+still `undefined` (while `antigravityUsageLimits.ts` tolerates non-JSON notice lines around the
+JSON payload and allows 45s for cold `agy` unpacks). Tests in `AntigravityDriver.test.ts`,
+`antigravityUsageLimits.test.ts`, `AntigravityProvider.test.ts`, and
 `ProviderUpdateLaunchNotification.logic.test.ts`.
+
+## 24. Hot-bundle CommonJS fallback for packaged native modules
+
+**Why.** After a JS hot-bundle OTA update, `boot.ts` patches CommonJS `Module._nodeModulePaths` and
+`NODE_PATH` so `require()` resolves packaged native modules from `app.asar/node_modules`, whereas
+ESM `import("ffi-rs")` ignores both and fails with `ERR_MODULE_NOT_FOUND`. On Windows that caused
+`DesktopManagedPolicy` to fail, making `DesktopWslEnvironment.isAvailable` return `false` and hiding
+all WSL settings from the UI.
+
+**What.** `apps/desktop/src/updates/loadPackagedModule.ts` (+ test) tries the static dynamic
+`import()` first (preserving dev, Vitest `vi.mock()`, and non-hot-bundle behavior) and falls back
+to CommonJS `require(specifier)` when dynamic import fails in a detached hot bundle. Wired into
+`DesktopManagedPolicy.ts`, `WindowsForeground.ts`, `MacProcessAuditToken.ts`,
+`GlobalShiftShortcutWorker.ts`, `ChromiumKeys.ts`, and `PasskeyBackendMac.ts` without bumping
+`HOT_BUNDLE_SHELL_LOADER_VERSION`, so existing installed shells receive the fix over OTA.
 
 ## 23. Antigravity inherits global CLI MCP config
 

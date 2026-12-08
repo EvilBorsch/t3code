@@ -236,5 +236,23 @@ describe("Antigravity usage limits", () => {
         });
       }).pipe(Effect.scoped),
     );
+
+    it.effect("parses JSON payload even when agy prints a leading notice line on stdout", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          script: [
+            `echo 'Notice: checking quota...'`,
+            `printf '%s\n' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.map((window) => window.id)).toEqual([
+          "3p-5h",
+          "gemini-5h",
+          "gemini-weekly",
+        ]);
+      }).pipe(Effect.scoped),
+    );
   });
 });
