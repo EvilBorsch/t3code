@@ -1,6 +1,6 @@
 name: Fork desktop release
 
-# Собирает полные нативные установщики (Win x64, macOS arm64, Linux arm64) + hot-bundle.
+# Собирает полные нативные установщики (Win x64, Linux x64/arm64) + hot-bundle (macOS собирается локально).
 # Нужен для первоначального перехода старых клиентов и при изменении Electron / нативных зависимостей.
 # Обычные JS-правки публикуются локально за ~40 сек без CI через `node scripts/publish-hot-bundle.ts`.
 on:
@@ -90,16 +90,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {
-              label: macOS arm64,
-              runner: macos-26,
-              platform: mac,
-              target: dmg,
-              arch: arm64,
-              rust: aarch64-apple-darwin,
-              resource: darwin-arm64,
-              cli: true,
-            }
           - {
               label: Linux x64,
               runner: ubuntu-24.04,
