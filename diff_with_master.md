@@ -8,7 +8,7 @@
 > This file describes the **current** delta only. Features upstream has since absorbed, or that
 > its rewrites made obsolete, are listed once under _Absorbed or obsolete_ so nobody re-adds them.
 
-**Sync status 2026-12-02:** merged `upstream/main` at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP). Previous sync 2026-11-29 at`df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
+**Sync status 2026-12-10:** merged `origin/main` at `cfd39ab7a6` (desktop `0.1.15`, pnpm 12.26 / vite-plus 1.9, Effect 4.2, `apps/mobile-nitro`, thread pop-out windows, subagents panel, Settings → Tools MCP gateway/manager, Read-Aloud speech, upstream standalone PATH `agy update` & `oauth-personal` Keychain limits; `boringSidebarEnabled` returned to upstream default `false`, `autoResumeLimitedThreads` defaulted to `true`). Previous sync 2026-12-02 at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP), 2026-11-29 at `df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
 defaults: CI detection,`DO_NOT_TRACK`; the fork's opt-in is re-applied, see §19), and
 2026-11-23 at `d1a6c35f73`(desktop`0.1.11`, migrations 103–110, Node `26.13.1`per`engines`). Upstream ships UI i18n (General Translation v12): fork UI strings go
 through ``gt`…` `` / `<T>` / ``msg`…` `` with keys in every locale catalog (`apps/web/src/i18n/translations`,
@@ -170,12 +170,9 @@ scrolls to the prompt, and collapsing a fold scrolls back to its prompt (decided
 `TurnFoldTimelineRow` from `row.expanded`), since a long turn leaves the viewport on the final
 reply. `chat/MessagesTimeline.tsx`, `MessagesTimeline.logic.ts` (+ test).
 
-## 8. Boring sidebar on by default; its search opens Cmd+K; a project result starts a new draft
+## 8. Boring sidebar search opens Cmd+K; a project result starts a new draft
 
-`boringSidebarEnabled` defaults to `true` in `packages/contracts/src/settings.ts` (upstream: `false`),
-so the project-folder sidebar is what a fresh client shows; **Settings → Labs → Boring sidebar**
-turns it off (user doc: `docs/user/thread-sidebar.md`). The user also runs `legacySidebarEnabled:
-true`, which upstream maps to the same mode. Upstream covers what the fork used to patch into the legacy
+`boringSidebarEnabled` uses upstream's default (`false` in `packages/contracts/src/settings.ts`); **Settings → Labs → Boring sidebar** turns it on. Upstream covers what the fork used to patch into the legacy
 sidebar: subagent threads are hidden by `filterSidebarV2VisibleThreads` (`partitionSidebarThreads`,
 folders, counts, jump keys, sorting), and the active row is revealed by `sidebar/routeReveal.ts`,
 including inside a collapsed folder. The fork keeps only:
@@ -223,12 +220,12 @@ create it on the JS engine and stall the chat. Upstream's call sites now pass
 `shiki-js` for a caller that omits it. Test: `syntaxHighlighting.engine.test.ts` (asserts the
 highlighter name).
 
-## 12. Agent tool group defaults
+## 12. Settings defaults (agent tool groups & usage-limit auto-resume)
 
-`packages/contracts/src/settings.ts` — since 2026-10-30 visual replies, thread tools and browser
-access default to on, pull request tools and devices to off (user's choice). With §15's `/mcp`
-filter, an agent without a group never sees its tools. Claude Code and Codex defer MCP tool
-schemas behind tool search, so an enabled group costs only its prompt text up front.
+`packages/contracts/src/settings.ts`:
+
+- Since 2026-10-30 visual replies, thread tools and browser access default to on, pull request tools and devices to off (user's choice). With §15's `/mcp` filter, an agent without a group never sees its tools. Claude Code and Codex defer MCP tool schemas behind tool search, so an enabled group costs only its prompt text up front.
+- Since 2026-12-10 `autoResumeLimitedThreads` (**Settings → Threads → Resume after usage limits**) defaults to `true` (upstream: `false`), while `boringSidebarEnabled` returned to upstream's default `false`.
 
 ## 13. Local macOS build signing
 

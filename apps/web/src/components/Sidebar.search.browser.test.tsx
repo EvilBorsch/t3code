@@ -43,10 +43,8 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
   searchHistory.clear();
   for (const query of history) searchHistory.remember(query);
   stack.use(installFakeEnvironment([first, second]));
-  // В boring sidebar форка поиск открывает палитру команд; поле поиска есть в обычном режиме.
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    boringSidebarEnabled: false,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   stack.use(
