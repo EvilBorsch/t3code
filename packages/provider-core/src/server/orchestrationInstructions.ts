@@ -103,7 +103,6 @@ export function t3AcpPromptWithInstructions(input: {
     interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(tools.browser ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
     ...(systemPrompt === undefined ? [] : [systemPrompt.trim()]),
     ...(input.state.toolExposure === "deferred-proxy" && Object.values(tools).some(Boolean)
       ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
@@ -119,16 +118,22 @@ export function t3OrchestrationPrompt(input: {
   readonly tools: T3AgentTools;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly browserInstructionsDelivered: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   const instructions = [
-    !input.orchestrationDelivered
-      ? t3OrchestrationSystemPrompt(input.tools)
-      : input.tools.device && !input.deviceInstructionsDelivered
-        ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
-        : undefined,
+    ...(input.orchestrationDelivered
+      ? [
+          input.tools.browser && !input.browserInstructionsDelivered
+            ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
+            : undefined,
+          input.tools.device && !input.deviceInstructionsDelivered
+            ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
+            : undefined,
+        ]
+      : [t3OrchestrationSystemPrompt(input.tools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -155,10 +160,11 @@ export function t3OrchestrationSections(
   ];
 }
 
-/** Текст T3 для инструментов сессии, с разделом устройств; undefined, если ни одного из них нет. */
+/** Текст T3 для инструментов сессии, с разделами браузера и устройств; undefined, если ни одного из них нет. */
 export function t3OrchestrationSystemPrompt(tools: T3AgentTools): string | undefined {
   const sections = [
     ...t3OrchestrationSections(tools),
+    ...(tools.browser ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
     ...(tools.device ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
   ];
   return sections.length === 0 ? undefined : `\n\n${sections.join("\n\n")}\n`;

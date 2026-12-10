@@ -91,6 +91,9 @@ export class ProviderRegistry extends Context.Service<
       value: string,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
+    /** Runs each instance's `beforeUpdate` so nothing T3 keeps idle holds the binary being replaced. */
+    readonly prepareUpdate: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
+
     /** Only refreshed instances can verify an update; the published list still includes every row. */
     readonly refreshAfterUpdate: (
       provider: ProviderDriverKind,
@@ -133,11 +136,12 @@ export class ProviderRegistry extends Context.Service<
 
     /**
      * Обновляет лимиты без PATH из login shell, обслуживания и полных проверок провайдера.
-     * Без `userInitiated` обновляются только используемые провайдеры.
+     * Без `userInitiated` обновляются только используемые провайдеры; `fresh` пропускает
+     * троттлинг провайдера при явном обновлении.
      */
     readonly refreshUsageLimits: (
       instanceId?: ProviderInstanceId,
-      options?: { readonly userInitiated?: boolean },
+      options?: { readonly userInitiated?: boolean; readonly fresh?: boolean },
     ) => Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
@@ -179,6 +183,31 @@ const makeManualProviderMaintenanceCapabilities = (provider: ProviderDriverKind)
 
 const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
   (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
+
+/** A select that arrives without a default keeps the cached one while it is still offered. */
+const retainSelectDefaults = (
+  capabilities: ServerProvider["models"][number]["capabilities"],
+  previous: ServerProvider["models"][number]["capabilities"],
+): ServerProvider["models"][number]["capabilities"] => {
+  if (!capabilities?.optionDescriptors || !previous?.optionDescriptors) return capabilities;
+  let changed = false;
+  const optionDescriptors = capabilities.optionDescriptors.map((descriptor) => {
+    if (descriptor.type !== "select" || descriptor.currentValue !== undefined) return descriptor;
+    const cached = previous.optionDescriptors?.find(
+      (candidate) => candidate.id === descriptor.id && candidate.type === "select",
+    );
+    const currentValue = cached?.type === "select" ? cached.currentValue : undefined;
+    if (
+      currentValue === undefined ||
+      !descriptor.options.some((option) => option.id === currentValue)
+    ) {
+      return descriptor;
+    }
+    changed = true;
+    return { ...descriptor, currentValue };
+  });
+  return changed ? { ...capabilities, optionDescriptors } : capabilities;
+};
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
 
@@ -317,9 +346,12 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
-    const retainCapabilities = !hasModelCapabilities(model) && hasModelCapabilities(previousModel);
+    const capabilities =
+      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+        ? previousModel.capabilities
+        : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
-    if (!retainCapabilities && !retainDefault) {
+    if (capabilities === model.capabilities && !retainDefault) {
       return model;
     }
     const aliases = retainDefault
@@ -327,7 +359,7 @@ const mergeProviderModels = (
       : undefined;
     return {
       ...model,
-      ...(retainCapabilities ? { capabilities: previousModel.capabilities } : {}),
+      ...(capabilities === model.capabilities ? {} : { capabilities }),
       ...(retainDefault
         ? {
             isDefault: true,
@@ -992,6 +1024,19 @@ export const layer = Layer.effect(
       return yield* Ref.get(providersRef);
     });
 
+    const prepareUpdate = Effect.fn("prepareUpdate")(function* (
+      instanceIds: ReadonlyArray<ProviderInstanceId>,
+    ) {
+      yield* Effect.forEach(
+        instanceIds,
+        (instanceId) =>
+          instanceRegistry
+            .getInstance(instanceId)
+            .pipe(Effect.flatMap((instance) => instance?.beforeUpdate ?? Effect.void)),
+        { concurrency: "unbounded", discard: true },
+      );
+    });
+
     const refreshAfterUpdate = Effect.fn("refreshAfterUpdate")(function* (
       provider: ProviderDriverKind,
       selectedInstanceId: ProviderInstanceId,
@@ -1537,13 +1582,15 @@ export const layer = Layer.effect(
       yield* Ref.set(probedManifestUpdatedAt, updatedAt);
     });
 
-    const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (instance: ProviderInstance) {
+    const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
+      instance: ProviderInstance,
+      fresh: boolean,
+    ) {
       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
       const providerSource = buildSnapshotSource(instance);
-      const result = yield* instance.snapshot.refreshUsage.pipe(
-        Effect.andThen(providerSource.getSnapshot),
-        Effect.exit,
-      );
+      const result = yield* instance.snapshot
+        .refreshUsage({ fresh })
+        .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
       if (!(yield* isCurrentInstance(instance))) return;
       if (Exit.isFailure(result)) {
         if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
@@ -1567,7 +1614,7 @@ export const layer = Layer.effect(
     const runAllUsageLimits = syncLiveSourcesAndContinue.pipe(
       Effect.andThen(Ref.get(liveSubsRef)),
       Effect.flatMap((instances) =>
-        Effect.forEach(instances.values(), (instance) => refreshOneUsage(instance), {
+        Effect.forEach(instances.values(), (instance) => refreshOneUsage(instance, false), {
           concurrency: "unbounded",
           discard: true,
         }),
@@ -1613,10 +1660,12 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
-      options?: { readonly userInitiated?: boolean },
+      options?: { readonly userInitiated?: boolean; readonly fresh?: boolean },
     ) {
       const userInitiated = options?.userInitiated === true;
-      if (instanceId === undefined && userInitiated) {
+      const fresh = options?.fresh === true;
+      // A user's fresh refresh does not join an automatic one, which may skip a recent read.
+      if (instanceId === undefined && userInitiated && !fresh) {
         yield* refreshAllUsageLimits();
         return;
       }
@@ -1626,7 +1675,7 @@ export const layer = Layer.effect(
       );
       yield* Effect.forEach(
         userInitiated ? candidates : yield* Effect.filter(candidates, isInUse),
-        (instance) => refreshOneUsage(instance),
+        (instance) => refreshOneUsage(instance, fresh),
         { concurrency: "unbounded", discard: true },
       );
     });
@@ -1646,6 +1695,7 @@ export const layer = Layer.effect(
         applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
+      prepareUpdate,
       refreshAfterUpdate,
       runtimeModeLimits,
       invalidateModelCaches,

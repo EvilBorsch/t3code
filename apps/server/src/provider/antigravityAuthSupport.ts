@@ -265,7 +265,11 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
   return undefined;
 });
 
-/** `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so it runs with a private home. */
+/**
+ * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so `home` points it
+ * at a private copy of the instance's token. Without `home` the CLI reads the sign-in it stores
+ * itself: macOS finds the Keychain through the real HOME.
+ */
 export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   home: string | undefined,
@@ -282,15 +286,11 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home !== undefined
-      ? {
-          HOME: home,
-          USERPROFILE: home,
-          // Keeps the CLI on the copied token file instead of the keyring entry every profile shares.
-          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-          AGY_ACP_FORCE_FILE_STORAGE: "1",
-        }
-      : {}),
+    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
+    // The session's storage hint, so the read uses the same store: a token file where the CLI
+    // honors the hint, else the keyring entry every profile shares.
+    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+    AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
@@ -330,7 +330,7 @@ function isEmptyMcpConfigPlaceholder(content: string): boolean {
   );
 }
 
-/** Private GEMINI_HOME isolates credentials/hooks; link global skills, rules, and MCP config from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -370,7 +370,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       const existing = yield* fs.readLink(link).pipe(
         Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        // An empty folder is the harness's placeholder from a launch without the link;
+        // An empty folder or file is the harness's placeholder from a launch without the link;
         // likewise an empty or identical mcp_config.json file can be safely replaced by the link.
         Effect.catch((error) =>
           type === "file"
@@ -378,6 +378,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
                 const current = yield* fs.readFileString(link);
                 const source = yield* fs.readFileString(target);
                 const isReplaceable =
+                  current === "" ||
                   current === source ||
                   (path.basename(link) === "mcp_config.json" &&
                     isEmptyMcpConfigPlaceholder(current));
@@ -442,14 +443,17 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
         const current = yield* readOptional(link);
         const source = yield* readOptional(target);
         if (source === undefined) {
-          if (current !== undefined && current === copies[key]) yield* fs.remove(link);
+          if (current !== undefined && (current === "" || current === copies[key])) {
+            yield* fs.remove(link);
+          }
           delete copies[key];
           return;
         }
         const isPlaceholder =
-          key === "config/mcp_config.json" &&
-          current !== undefined &&
-          isEmptyMcpConfigPlaceholder(current);
+          current === "" ||
+          (key === "config/mcp_config.json" &&
+            current !== undefined &&
+            isEmptyMcpConfigPlaceholder(current));
         if (
           current !== undefined &&
           current !== copies[key] &&
@@ -619,6 +623,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
+  readonly logFile?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -629,6 +634,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       "--app-data-dir",
       // CLI трактует даже абсолютный путь относительно gemini-dir.
       input.appDataDirectory ?? "antigravity-acp",
+      ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(

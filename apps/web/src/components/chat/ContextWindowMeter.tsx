@@ -1,5 +1,6 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -25,6 +26,7 @@ function formatCost(cost: { readonly amount: number; readonly currency: string }
 export function ContextWindowMeter({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const gt = useGT();
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const usedPercentage = formatPercentage(usage.usedPercentage);
   const normalizedPercentage = Math.max(0, Math.min(100, usage.usedPercentage ?? 0));
   const radius = 9.75;
@@ -51,7 +53,7 @@ export function ContextWindowMeter({ usage }: { readonly usage: ContextWindowSna
             aria-label={
               usage.maxTokens !== null && usedPercentage
                 ? gt`Context window ${{ used: usedPercentage }} used`
-                : gt`Context window ${{ usedTokens: formatContextWindowTokens(usage.usedTokens) }} tokens used`
+                : gt`Context window ${{ usedTokens: formatContextWindowTokens(usage.usedTokens, formattingLocale) }} tokens used`
             }
           >
             <span className="relative flex size-5 items-center justify-center">
@@ -104,13 +106,13 @@ export function ContextWindowMeter({ usage }: { readonly usage: ContextWindowSna
                 <span>{usedPercentage}</span>
                 <span className="mx-1">·</span>
                 <span>
-                  {formatContextWindowTokens(usage.usedTokens)}/
-                  {formatContextWindowTokens(usage.maxTokens ?? null)}
+                  {formatContextWindowTokens(usage.usedTokens, formattingLocale)}/
+                  {formatContextWindowTokens(usage.maxTokens ?? null, formattingLocale)}
                 </span>
               </div>
             ) : (
               <div className="text-secondary-label text-2xs tabular-nums">
-                {formatContextWindowTokens(usage.usedTokens)}
+                {formatContextWindowTokens(usage.usedTokens, formattingLocale)}
               </div>
             )}
           </div>
@@ -135,7 +137,7 @@ export function ContextWindowMeter({ usage }: { readonly usage: ContextWindowSna
                 <T>Total processed</T>
               </span>
               <span className="font-medium tabular-nums text-secondary-label">
-                {formatContextWindowTokens(totalProcessedTokens)}
+                {formatContextWindowTokens(totalProcessedTokens, formattingLocale)}
               </span>
             </div>
           ) : null}

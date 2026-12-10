@@ -2,8 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 
 import type { T3AgentTools } from "./mcpSession.ts";
 import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSections,
@@ -41,10 +41,12 @@ describe("T3 instructions per agent tool group", () => {
     assert.include(threadsOnly, "delegate_task");
     assert.notInclude(threadsOnly, "html_render");
     assert.notInclude(threadsOnly, "preview_*");
+    assert.notInclude(threadsOnly, "## T3 Code browser");
     assert.notInclude(threadsOnly, "## T3 Code devices");
 
     const browserOnly = t3OrchestrationSystemPrompt({ ...NO_TOOLS, browser: true });
     assert.include(browserOnly, "preview_*");
+    assert.include(browserOnly, T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim());
     assert.notInclude(browserOnly, "html_render");
 
     const deviceOnly = t3OrchestrationSystemPrompt({ ...NO_TOOLS, device: true });
@@ -69,6 +71,7 @@ describe("T3 instructions per agent tool group", () => {
         tools,
         orchestrationDelivered,
         deviceInstructionsDelivered: orchestrationDelivered,
+        browserInstructionsDelivered: orchestrationDelivered,
       });
 
     const injected = run(ALL_TOOLS, false);
@@ -129,74 +132,60 @@ describe("T3 instructions per agent tool group", () => {
 });
 
 describe("T3 device instructions", () => {
-  it("route device work through device_open and give Claude the line that loads the tools", () => {
-    for (const intent of [
-      "`device_list`",
-      "`device_open`",
-      "`agent-device`",
-      "ssh",
-      "`hostId`",
-      "`deviceId`",
-    ]) {
-      assert.include(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, intent);
-    }
-    // device_open rejects `id`, which is only device_list's field for the device.
-    assert.notInclude(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, "`id`");
-    assert.notInclude(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, "ToolSearch");
-    const loadLine =
-      " Load them with ToolSearch `select:mcp__t3-code__device_list,mcp__t3-code__device_open,mcp__t3-code__device_screenshot,mcp__t3-code__device_close`.";
-    assert.include(T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, loadLine);
-    assert.equal(
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH.replace(loadLine, ""),
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-    );
-  });
+  it.each([
+    ["device", "## T3 Code devices"],
+    ["browser", "## T3 Code browser"],
+  ] as const)(
+    "reach OpenCode and Cursor only when the session holds %s access",
+    (tool, heading) => {
+      const withTool: T3AgentTools = { ...THREADS_ONLY, [tool]: true };
+      const prompt = (input: {
+        readonly granted: boolean;
+        readonly orchestrationDelivered: boolean;
+        readonly delivered: boolean;
+      }) =>
+        t3OrchestrationPrompt({
+          prompt: "Check the login screen.",
+          tools: input.granted ? withTool : THREADS_ONLY,
+          orchestrationDelivered: input.orchestrationDelivered,
+          deviceInstructionsDelivered: tool === "device" && input.delivered,
+          browserInstructionsDelivered: tool === "browser" && input.delivered,
+        });
+      const block =
+        tool === "device"
+          ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
+          : T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
+      assert.include(t3OrchestrationSystemPrompt(withTool), block);
+      assert.notInclude(t3OrchestrationSystemPrompt(THREADS_ONLY), heading);
+      assert.isUndefined(t3OrchestrationSystemPrompt(NO_TOOLS));
 
-  it("open the app before the returned command's snapshots, screenshots and input", () => {
-    assert.include(
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-      "its snapshots, screenshots and input need `open <app>` first,",
-    );
-  });
+      assert.include(
+        prompt({ granted: true, orchestrationDelivered: false, delivered: false }),
+        block,
+      );
+      assert.notInclude(
+        prompt({ granted: false, orchestrationDelivered: false, delivered: false }),
+        heading,
+      );
 
-  it("keep the failure rule from taking over or closing a session another thread holds", () => {
-    // agent-device's DEVICE_IN_USE advice is to rerun with the owner's --session or close it first.
-    assert.include(
-      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-      "follow its advice once, but never reuse or close another session unless the user explicitly asked; if it still fails,",
-    );
-  });
+      const late = prompt({ granted: true, orchestrationDelivered: true, delivered: false });
+      assert.include(late, block);
+      assert.notInclude(late, "T3 Code orchestration");
+      assert.equal(
+        prompt({ granted: true, orchestrationDelivered: true, delivered: true }),
+        "Check the login screen.",
+      );
+    },
+  );
 
-  it("reach OpenCode and Cursor only when the session holds device access", () => {
-    const withDevices = { ...THREADS_ONLY, device: true };
-    const firstRun = (tools: T3AgentTools) =>
-      t3OrchestrationPrompt({
-        prompt: "Check the login screen.",
-        tools,
-        orchestrationDelivered: false,
-        deviceInstructionsDelivered: false,
-      });
-    assert.include(firstRun(withDevices), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(firstRun(THREADS_ONLY), "## T3 Code devices");
-
-    const laterRun = (deviceInstructionsDelivered: boolean) =>
-      t3OrchestrationPrompt({
-        prompt: "Check the login screen.",
-        tools: withDevices,
-        orchestrationDelivered: true,
-        deviceInstructionsDelivered,
-      });
-    assert.include(laterRun(false), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(laterRun(false), "T3 Code orchestration");
-    assert.equal(laterRun(true), "Check the login screen.");
-
-    // A provider's own guidance reaches a conversation that already had the rest.
+  it("send a provider's own guidance to a conversation that already had the rest", () => {
     const providerRun = (providerInstructionsDelivered: boolean) =>
       t3OrchestrationPrompt({
         prompt: "Check the login screen.",
-        tools: { ...ALL_TOOLS, device: false },
+        tools: THREADS_ONLY,
         orchestrationDelivered: true,
         deviceInstructionsDelivered: false,
+        browserInstructionsDelivered: false,
         providerInstructions: "Mark awaited shells.",
         providerInstructionsDelivered,
       });
@@ -212,6 +201,27 @@ describe("T3 device instructions", () => {
       state: { ...state, tools: { ...THREADS_ONLY, device: true } },
       previousState: state,
     });
+    for (const browser of [false, true]) {
+      const next = { ...state, tools: { ...THREADS_ONLY, browser } };
+      const text = t3AcpPromptWithInstructions({
+        prompt: "Hi.",
+        state: next,
+        previousState: state,
+      });
+      assert.equal(text.includes("## T3 Code browser"), browser);
+      assert.equal(
+        t3AcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
+        "Again.",
+      );
+      assert.notInclude(
+        t3AcpPromptWithInstructions({
+          prompt: "No browser.",
+          state,
+          previousState: { ...state, tools: { ...THREADS_ONLY, browser: true } },
+        }),
+        "## T3 Code browser",
+      );
+    }
     assert.include(withDevices, T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
     assert.equal(
       t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),

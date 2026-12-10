@@ -2,7 +2,7 @@ import { useIsFocused } from "@react-navigation/native";
 import { type EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { useEffect } from "react";
 
-import { retainMobileBackgroundScope } from "../../connection/background-activity-scopes";
+import { retainMobileBackgroundScope } from "../../connection/background-activity";
 
 /** Пока экран в фокусе и показывает эти провайдеры, сервер может их проверять. */
 export function useProviderStatusDemand(

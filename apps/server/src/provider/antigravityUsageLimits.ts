@@ -1,11 +1,13 @@
-import type {
-  AntigravitySettings,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
+import {
+  ProviderDriverKind,
+  type AntigravitySettings,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,7 +22,6 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import {
   clampPercent,
   makeUnavailableUsageLimits,
-  makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
@@ -60,9 +61,6 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeAcpAuthState = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ methodId: Schema.optional(Schema.String) })),
-);
 
 const WINDOWS: Record<
   string,
@@ -124,7 +122,7 @@ function antigravityUsageOutputToLimits(
     }
   }
   return windows.length > 0
-    ? makeUsageLimits({ checkedAt, windows })
+    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
     : makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -149,12 +147,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const platform = yield* HostProcess.Platform;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
-  const authStatePath = path.join(
-    input.profileDirectory,
-    "antigravity-acp",
-    "cache",
-    "acp-auth-state.json",
-  );
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
@@ -169,20 +161,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    const hasTokenFile = yield* fs.exists(tokenPath);
-    if (!hasTokenFile) {
+    const hasToken = yield* fs.exists(tokenPath);
+    if (!hasToken) {
       yield* fs.remove(usageTokenPath, { force: true });
-      // На macOS agy хранит OAuth-токен в Keychain даже с SSH_CONNECTION, поэтому проверяем acp-auth-state.json.
-      const hasMacKeyringAuth =
-        platform === "darwin" &&
-        (yield* fs.readFileString(authStatePath).pipe(
-          Effect.map(
-            (contents) =>
-              Option.getOrUndefined(decodeAcpAuthState(contents))?.methodId === input.authMethod,
-          ),
-          Effect.orElseSucceed(() => false),
-        ));
-      if (!hasMacKeyringAuth) {
+      // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
+      if (input.authMethod !== "oauth-personal") {
         return makeUnavailableUsageLimits({
           checkedAt,
           reason: "unsupported",
@@ -201,18 +184,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
-    if (hasTokenFile) {
+    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+    if (hasToken) {
       // Copy each time so the read follows the instance's current sign-in, not an older account.
-      yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
       yield* fs.copyFile(tokenPath, usageTokenPath);
       yield* fs.chmod(usageTokenPath, 0o600);
-    } else {
-      yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o700 });
     }
-    // Без файла токена сохраняем реальный HOME, иначе macOS Security.framework не найдёт login.keychain-db.
+    // No token file means the CLI keeps the sign-in itself (the 1.5 CLI prefers an unlocked macOS
+    // Keychain), so it reads from the real home. A signed-out CLI answers "Please sign in".
     const env = antigravityUsageEnvironment(
       input.environment,
-      hasTokenFile ? usageHome : undefined,
+      hasToken ? usageHome : undefined,
       caBundlePath,
     );
     const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
@@ -244,7 +226,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: SIGN_IN_MESSAGE,
       });
     }
-    // A PATH or custom executable has no known version until it rejects the subcommand.
+    // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,

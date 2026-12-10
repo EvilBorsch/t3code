@@ -38,7 +38,6 @@ import {
   formatThreadTitleContext,
   UNTITLED_THREAD_TITLE,
 } from "@t3tools/provider-core/server/threadTitleContext";
-export { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,

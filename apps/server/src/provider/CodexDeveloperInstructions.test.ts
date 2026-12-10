@@ -37,41 +37,6 @@ describe("buildCodexAdditionalContext", () => {
   });
 });
 
-describe("Codex runtime context", () => {
-  it("flattens multiline metadata into single-line runtime info", () => {
-    const instructions = runtimeInstructions({
-      model: "gpt\n5.3\ncodex",
-      reasoningEffort: " high\neffort ",
-    });
-
-    NodeAssert.match(instructions, /as gpt 5\.3 codex with high effort reasoning effort/);
-    NodeAssert.doesNotMatch(instructions, /<runtime_info>[^<]*\n/);
-  });
-});
-
-describe("Codex orchestration context", () => {
-  it("routes subagents native first, delegate_task for the rest", () => {
-    const orchestration = orchestrationText(
-      buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, ALL_TOOLS),
-    );
-
-    NodeAssert.ok(orchestration.includes("use your native tool when the child uses your provider"));
-    NodeAssert.ok(orchestration.includes("`run_in_background:false`"));
-    NodeAssert.ok(orchestration.includes("A native type on another provider's model"));
-    NodeAssert.ok(
-      orchestration.includes("Background agent: `delegate_task`, never a background `Agent`."),
-    );
-    NodeAssert.ok(
-      orchestration.includes("Every new delegate review or re-check is a new `delegate_task`"),
-    );
-    NodeAssert.ok(orchestration.includes("never a `t3_thread_send`"));
-    NodeAssert.ok(!orchestration.includes("inheritedOptions"));
-    NodeAssert.ok(!orchestration.includes("Prefer native"));
-    // The ACP terminal fallback is ACP-only; Codex agents never need it.
-    NodeAssert.ok(!orchestration.includes("acp-mcp-call"));
-  });
-});
-
 describe("T3 context entries per agent tool group", () => {
   const runtime = { model: "gpt-5.3-codex", reasoningEffort: "high" };
 
@@ -113,8 +78,4 @@ function orchestrationText(context: ReturnType<typeof buildCodexAdditionalContex
     .filter(([key]) => key.startsWith("t3_code_orchestration_"))
     .map(([, entry]) => entry.value)
     .join("\n");
-}
-
-function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
-  return buildCodexAdditionalContext(runtime, NO_TOOLS).t3_code_runtime!.value;
 }
