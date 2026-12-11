@@ -1671,20 +1671,12 @@ describe("UsageService", () => {
               },
             }),
           );
-        // layerService grants every initial instance, so the grant is withdrawn here.
+        // Форк (§1): без явного `denied` usageAccess включён по умолчанию.
         yield* setClaude({ ...claude, enabled: true });
         const service = yield* UsageService.make;
-        const asked = yield* service.readSummary(WINDOW);
-        assert.isFalse(asked.buckets.some((bucket) => bucket.provider === "claude"));
-        assert.isFalse(asked.sources.some((source) => source.fingerprint.provider === "claude"));
-        assert.deepStrictEqual(asked.accessRequests, [
-          {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            driver: ProviderDriverKind.make("claudeAgent"),
-            provider: "claude",
-            paths: [NodePath.join(home, "claude", "projects")],
-          },
-        ]);
+        const defaultAllowed = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(defaultAllowed), 5);
+        assert.deepStrictEqual(defaultAllowed.accessRequests, []);
 
         yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
         const allowed = yield* service.readSummary(WINDOW);

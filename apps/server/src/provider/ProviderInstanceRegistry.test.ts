@@ -609,7 +609,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
   const makeClaudeResetRegistry = (
     claim: { result: string; usageFailsAfterClaim: boolean },
-    usageAccess: "allowed" | undefined,
+    usageAccess: "allowed" | "denied" | undefined,
   ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -688,12 +688,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     );
 
   it.live.skipIf(windowsHost)(
-    "reads Claude's sign-in for its organization and reset credits only once usage access is allowed",
+    "reads Claude's sign-in for its organization and reset credits unless usage access is denied",
     () =>
       Effect.gen(function* () {
         const { registry, mutator, instanceId, entry, usageReads } = yield* makeClaudeResetRegistry(
           { result: "reset", usageFailsAfterClaim: false },
-          undefined,
+          "denied",
         );
         const instance = yield* registry.getInstance(instanceId);
         const before = yield* instance!.snapshot.refresh;

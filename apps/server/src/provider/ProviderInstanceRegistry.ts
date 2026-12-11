@@ -378,7 +378,8 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   }
 
   const childScope = yield* Scope.fork(parentScope);
-  let usageAccess = entry.usageAccess === "allowed";
+  // Форк (§1): доступ к лимитам включён по умолчанию, пока пользователь явно не выключит (`denied`).
+  let usageAccess = entry.usageAccess !== "denied";
 
   const createResult = yield* driver
     .create({
@@ -428,7 +429,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   );
   const setLiveEntry = (next: ProviderInstanceConfig) => {
     setPresentation(next);
-    usageAccess = next.usageAccess === "allowed";
+    usageAccess = next.usageAccess !== "denied";
   };
   return {
     kind: "live" as const,

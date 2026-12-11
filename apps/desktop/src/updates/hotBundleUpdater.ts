@@ -1,7 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- Uses node:crypto/fs and streaming fetch for progress-tracked hot-bundle downloads.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto/fs and streaming fetch for progress-tracked hot-bundle downloads.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+
+import * as Electron from "electron";
 
 import { FORK_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as Context from "effect/Context";
@@ -87,6 +89,14 @@ function buildForkReleaseAssetUrl(
   return `https://github.com/${repository.owner}/${repository.repo}/releases/latest/download/${encodedAsset}`;
 }
 
+function fetchHotBundle(url: string, init: RequestInit): Promise<Response> {
+  if (typeof Electron.net?.fetch === "function" && Electron.app?.isReady?.()) {
+    return Electron.net.fetch(url, init);
+  }
+  // oxlint-disable-next-line effecttsgo/global-fetch -- Fallback outside ready Electron runtime (tests/CLI).
+  return globalThis.fetch(url, init);
+}
+
 function sha256Hex(bytes: Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 }
@@ -155,13 +165,16 @@ export function activateHotBundle(input: {
   readonly t3Home: string;
   readonly staged: StagedHotBundle;
   readonly currentRunningVersion: string;
+  /** Хэш ABI запущенной оболочки, чтобы её `boot.cjs` принял OTA-бандл без пересборки установщика. */
+  readonly activeShellAbiHash?: string;
 }): Effect.Effect<void, HotBundleError> {
   return Effect.try({
     try: () => {
+      const activeShellAbiHash = input.activeShellAbiHash?.trim() || input.staged.shellAbiHash;
       writeActiveHotBundleRecord(input.t3Home, {
         schemaVersion: HOT_BUNDLE_SCHEMA_VERSION,
         version: input.staged.version,
-        shellAbiHash: input.staged.shellAbiHash,
+        shellAbiHash: activeShellAbiHash,
         bundleDir: input.staged.bundleDir,
       });
       pruneOldHotBundles(
@@ -187,7 +200,7 @@ export const layerLive = Layer.sync(HotBundleFeed, () => {
     currentShellAbiHash,
     fetchLatestManifest: Effect.tryPromise({
       try: async () => {
-        const response = await fetch(buildForkReleaseAssetUrl(HOT_BUNDLE_MANIFEST_ASSET), {
+        const response = await fetchHotBundle(buildForkReleaseAssetUrl(HOT_BUNDLE_MANIFEST_ASSET), {
           cache: "no-store",
           signal: AbortSignal.timeout(MANIFEST_FETCH_TIMEOUT_MS),
         });
@@ -227,7 +240,7 @@ export const layerLive = Layer.sync(HotBundleFeed, () => {
       return yield* Effect.tryPromise({
         try: async () => {
           const url = buildForkReleaseAssetUrl(manifest.assetName, `v${manifest.version}`);
-          const response = await fetch(url, {
+          const response = await fetchHotBundle(url, {
             cache: "no-store",
             signal: AbortSignal.timeout(ARCHIVE_FETCH_TIMEOUT_MS),
           });

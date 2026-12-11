@@ -27,7 +27,7 @@ git diff --stat upstream/main...HEAD
 
 **Upstream merge & OTA release routine:** on `main`, fetch the fork remote and upstream, fast-forward to fork `main` if it
 is ahead, merge upstream `main` (`git merge upstream/main` on Windows where `origin` = fork and `upstream` = pingdotgg; `git merge origin/main` on macOS where `fork` = fork and `origin` = pingdotgg), resolve conflicts, verify, and **push to `EvilBorsch/t3code` `main`**.
-For ordinary JS/TS changes, publish a cross-platform hot-bundle OTA release locally with `node scripts/publish-hot-bundle.ts` (~40s, no GitHub runners — uploads `t3-hot-bundle-<version>.tar.gz` + `t3-hot-bundle.json` as `--latest`). Installed apps check `t3-hot-bundle.json` first and update over the air via **"Update T3 from fork"** when `shellAbiHash` matches, or fall back automatically to `electron-updater` when Electron/native deps changed (trigger `gh workflow run fork-desktop-release.yml --repo EvilBorsch/t3code --ref main` for full Windows x64 + macOS arm64 + Linux arm64 installers + hot-bundle). Treat every section below as fork-owned when resolving conflicts:
+For ordinary JS/TS changes (and upstream merges without GitHub runners), publish a cross-platform hot-bundle OTA release locally with `node scripts/publish-hot-bundle.ts` (~40s, no GitHub runners — uploads `t3-hot-bundle-<version>.tar.gz` + `t3-hot-bundle.json` as `--latest`). Installed apps check `t3-hot-bundle.json` first via `Electron.net.fetch` (respecting system/VPN proxy), always offer and activate newer fork hot-bundles for the running shell's `currentShellAbiHash` (relying on `boot.cjs`'s 2-attempt crash rollback if a bundle fails to start), and update over the air via **"Update T3 from fork"** without needing GitHub runners. Treat every section below as fork-owned when resolving conflicts:
 never take upstream's side of those files wholesale, and check §19 (telemetry) after every merge. Upstream's lint now rejects off-scale
 Tailwind values and restyled `components/ui` exports (`shadcn/no-arbitrary-values`,
 `shadcn/no-restyle`, `shadcn/no-raw-colors`); run `vp lint` on the fork files after every merge.
@@ -61,6 +61,10 @@ and remaining quota visible while working.
 - Clock is the shared minute tick (`hooks/useNowMinute`), never a per-component timer.
 - Codex can report only a weekly window on some plans (`primary` = 7d, `secondary` null);
   a single `7d` ring is data, not a bug.
+- Usage access (`ProviderInstanceConfig.usageAccess`) defaults to **allowed** unless explicitly
+  set to `"denied"` (`ProviderInstanceRegistry.ts`, `UsageService.ts`, `ProviderInstanceCard.tsx`),
+  so Antigravity, Claude, and OpenCode limit rings work immediately after upgrades without
+  manual opt-in (while §14 still ensures providers are contacted only on demand).
 - Mobile keeps upstream's on-demand panel only.
 - Upstream's closest feature is the **Usage** item of the thread details card (#26859, #26904; off
   by default, right-click the card or **Settings → Appearance → Thread details**). It is not a

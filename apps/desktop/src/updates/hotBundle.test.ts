@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests verify synchronous Node boot/tar/staging filesystem paths directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests verify synchronous Node boot/tar/staging filesystem paths directly.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -210,16 +210,19 @@ describe("DesktopUpdates hot-bundle OTA", () => {
             return bytes;
           }),
       });
-      const mockElectronApp = Layer.mock(ElectronApp.ElectronApp)({
-        relaunch: () =>
-          Effect.sync(() => {
-            relaunches.push(1);
-          }),
-        exit: (code) =>
-          Effect.sync(() => {
-            exits.push(code);
-          }),
-      });
+      const mockElectronApp = Layer.succeed(
+        ElectronApp.ElectronApp,
+        ElectronApp.ElectronApp.of({
+          relaunch: () =>
+            Effect.sync(() => {
+              relaunches.push(1);
+            }),
+          exit: (code: number) =>
+            Effect.sync(() => {
+              exits.push(code);
+            }),
+        } as unknown as ElectronApp.ElectronApp["Service"]),
+      );
 
       return Effect.scoped(
         Effect.gen(function* () {
@@ -269,38 +272,86 @@ describe("DesktopUpdates hot-bundle OTA", () => {
     },
   );
 
-  it.effect("falls back to electron-updater when shell ABI mismatches", () => {
-    const manifest: HotBundleManifest = {
-      schemaVersion: 1,
-      version: "0.1.10010",
-      shellAbiHash: "new-electron-abi",
-      assetName: "t3-hot-bundle-0.1.10010.tar.gz",
-      sha256: "0".repeat(64),
-      size: 1234,
-    };
-    const harness = makeHarness({
-      appVersion: "0.1.10008",
-      appUpdateYml: "provider: github\nowner: EvilBorsch\nrepo: t3code\n",
-    });
-    const hotBundleLayer = Layer.succeed(HotBundleFeed, {
-      currentShellAbiHash: "old-electron-abi",
-      fetchLatestManifest: Effect.succeedSome(manifest),
-      downloadArchive: () => Effect.die("must not download mismatched ABI bundle"),
-    });
+  it.effect(
+    "still delivers fork hot-bundle OTA when manifest ABI hash differs and activates it for the running shell",
+    () => {
+      const t3Home = makeTempDir("t3-hot-ota-abi-drift-");
+      const { bytes, sha256 } = makeSampleBundleArchive("0.1.10010");
+      const relaunches: number[] = [];
+      const exits: number[] = [];
+      const manifest: HotBundleManifest = {
+        schemaVersion: 1,
+        version: "0.1.10010",
+        shellAbiHash: "new-electron-abi",
+        assetName: "t3-hot-bundle-0.1.10010.tar.gz",
+        sha256,
+        size: bytes.byteLength,
+      };
+      const harness = makeHarness({
+        appVersion: "0.1.10008",
+        appUpdateYml: "provider: github\nowner: EvilBorsch\nrepo: t3code\n",
+        env: { T3CODE_HOME: t3Home },
+      });
+      const hotBundleLayer = Layer.succeed(HotBundleFeed, {
+        currentShellAbiHash: "old-electron-abi",
+        fetchLatestManifest: Effect.succeedSome(manifest),
+        downloadArchive: () => Effect.succeed(bytes),
+      });
+      const stubElectronApp = Layer.succeed(
+        ElectronApp.ElectronApp,
+        ElectronApp.ElectronApp.of({
+          relaunch: () =>
+            Effect.sync(() => {
+              relaunches.push(1);
+            }),
+          exit: (code: number) =>
+            Effect.sync(() => {
+              exits.push(code);
+            }),
+        } as unknown as ElectronApp.ElectronApp["Service"]),
+      );
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-        yield* updates.check("manual");
-        assert.equal(harness.checkCount(), 1);
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(TestClock.layer(), harness.layer.pipe(Layer.provide(hotBundleLayer))),
-      ),
-    );
-  });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          const checked = yield* updates.check("manual");
+          assert.isTrue(checked.checked);
+          assert.equal(checked.state.status, "available");
+          assert.equal(checked.state.availableVersion, "0.1.10010");
+          assert.equal(harness.checkCount(), 0);
+
+          const downloaded = yield* updates.download;
+          assert.isTrue(downloaded.completed);
+          const installed = yield* updates.install;
+          assert.isTrue(installed.completed);
+          assert.deepEqual(relaunches, [1]);
+          assert.deepEqual(exits, [0]);
+
+          const resolved = resolveActiveHotBundleForBoot({
+            t3Home,
+            shellVersion: "0.1.10008",
+            shellAbiHash: "old-electron-abi",
+          });
+          assert.isNotNull(resolved);
+          assert.equal(resolved!.version, "0.1.10010");
+        }),
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            NodeFS.rmSync(t3Home, { recursive: true, force: true });
+          }),
+        ),
+        Effect.provide(
+          Layer.mergeAll(
+            TestClock.layer(),
+            harness.layer.pipe(Layer.provide(hotBundleLayer), Layer.provide(stubElectronApp)),
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect("rejects a corrupted hot bundle archive on checksum mismatch", () => {
     const t3Home = makeTempDir("t3-hot-ota-badsha-");

@@ -699,9 +699,8 @@ export const make = Effect.gen(function* () {
       entries.filter(
         ([, instance]) =>
           resolveProviderInstanceEnabled(instance) &&
-          (access === "allowed"
-            ? instance.usageAccess === "allowed"
-            : instance.usageAccess === undefined),
+          // Форк (§1): доступ к usage/лимитам включён по умолчанию, если явно не выставлен `denied`.
+          (access === "allowed" ? instance.usageAccess !== "denied" : false),
       ),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
@@ -770,7 +769,7 @@ export const make = Effect.gen(function* () {
       Object.values(settings.providerInstances).filter(
         (instance) =>
           instance.driver === "grok" &&
-          instance.usageAccess === "allowed" &&
+          instance.usageAccess !== "denied" &&
           grokInstanceEnabled(instance),
       ),
       (instance) =>

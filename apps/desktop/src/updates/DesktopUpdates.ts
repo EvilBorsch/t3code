@@ -629,25 +629,28 @@ export const make = Effect.gen(function* () {
       );
       if (Option.isSome(manifestResult)) {
         const manifest = manifestResult.value;
-        if (manifest.shellAbiHash === feed.currentShellAbiHash) {
-          if (compareSemverVersions(manifest.version, environment.appVersion) > 0) {
-            yield* Ref.set(hotBundleOfferRef, Option.some(manifest));
-            yield* handleUpdateAvailable({
+        if (manifest.shellAbiHash !== feed.currentShellAbiHash) {
+          yield* logUpdaterInfo(
+            "fork hot-bundle ABI differs from shell; applying OTA anyway (boot.cjs rolls back on failure)",
+            {
+              currentShellAbiHash: feed.currentShellAbiHash,
+              releaseShellAbiHash: manifest.shellAbiHash,
               version: manifest.version,
-              ...(manifest.notes !== undefined ? { releaseNotes: manifest.notes } : {}),
-              ...(manifest.publishedAt !== undefined ? { releaseDate: manifest.publishedAt } : {}),
-            });
-            return;
-          }
-          yield* Ref.set(hotBundleOfferRef, Option.none());
-          yield* handleUpdateNotAvailable;
+            },
+          );
+        }
+        if (compareSemverVersions(manifest.version, environment.appVersion) > 0) {
+          yield* Ref.set(hotBundleOfferRef, Option.some(manifest));
+          yield* handleUpdateAvailable({
+            version: manifest.version,
+            ...(manifest.notes !== undefined ? { releaseNotes: manifest.notes } : {}),
+            ...(manifest.publishedAt !== undefined ? { releaseDate: manifest.publishedAt } : {}),
+          });
           return;
         }
-        yield* logUpdaterInfo("fork hot-bundle ABI mismatch; falling back to native installer", {
-          currentShellAbiHash: feed.currentShellAbiHash,
-          releaseShellAbiHash: manifest.shellAbiHash,
-          version: manifest.version,
-        });
+        yield* Ref.set(hotBundleOfferRef, Option.none());
+        yield* handleUpdateNotAvailable;
+        return;
       }
       yield* Ref.set(hotBundleOfferRef, Option.none());
     }
@@ -1113,6 +1116,9 @@ export const make = Effect.gen(function* () {
               t3Home: environment.baseDir,
               staged: stagedHotBundle.value,
               currentRunningVersion: environment.appVersion,
+              ...(Option.isSome(hotBundleFeed) && hotBundleFeed.value.currentShellAbiHash.length > 0
+                ? { activeShellAbiHash: hotBundleFeed.value.currentShellAbiHash }
+                : {}),
             });
             yield* logUpdaterInfo("activated fork hot bundle; relaunching", {
               version: stagedHotBundle.value.version,
