@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test plants a live-server record in a temp T3 home.
+// oxlint-disable effecttsgo/node-builtin-import -- The test plants a live-server record in a temp T3 home.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -9,6 +9,7 @@ import { assert, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -114,7 +115,14 @@ it.effect(
         "./missing-workspace",
       ]).pipe(
         Effect.provideService(DesktopAppResolver, installedDesktopApp),
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            NetService.layer,
+            FetchHttpClient.layer,
+          ),
+        ),
         Effect.flip,
       );
       assert.instanceOf(error, DesktopOpenWorkspacePathError);
@@ -151,6 +159,7 @@ it.effect("bare t3 stays a server launch when a desktop app is installed", () =>
               NodeServices.layer,
               NodeCrypto.layer,
               NetService.layer,
+              FetchHttpClient.layer,
               ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_HOME: baseDir } })),
             ),
           ),
