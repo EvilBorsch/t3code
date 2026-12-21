@@ -17,9 +17,8 @@ import {
   type ScopedProjectRef,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource as m, msg } from "gt-react";
 
-import { m } from "../i18n/messages";
 import { resolveDefaultProviderModelSelection } from "../providerInstances";
 import { newProjectId } from "./utils";
 
