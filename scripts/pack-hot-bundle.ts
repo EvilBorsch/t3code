@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off -- Standalone Node CLI packager script without Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import effecttsgo/global-console effecttsgo/global-date -- Standalone Node CLI packager script without Effect runtime.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -7,7 +7,7 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 import {
-  computeShellAbiHash,
+  HOT_BUNDLE_COMPAT_SHELL_ABI_HASH,
   HOT_BUNDLE_MANIFEST_ASSET,
   HOT_BUNDLE_SCHEMA_VERSION,
   hotBundleAssetName,
@@ -52,6 +52,7 @@ export function packHotBundle(input: {
   readonly outputDir: string;
   readonly notes?: string;
   readonly publishedAt?: string;
+  readonly shellAbiHash?: string;
 }): PackedHotBundle {
   const repoRoot = input.repoRoot ?? REPO_ROOT;
   const serverDist = NodePath.join(repoRoot, "apps", "server", "dist");
@@ -64,7 +65,7 @@ export function packHotBundle(input: {
     throw new Error(`Missing built desktop entry at ${NodePath.join(desktopDist, "main.cjs")}`);
   }
 
-  const shellAbiHash = computeShellAbiHash(repoRoot);
+  const shellAbiHash = input.shellAbiHash?.trim() || HOT_BUNDLE_COMPAT_SHELL_ABI_HASH;
   const publishedAt = input.publishedAt ?? new Date().toISOString();
   const entries: TarFileEntry[] = [];
   collectFiles(serverDist, "apps/server/dist", entries);

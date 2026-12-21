@@ -389,6 +389,7 @@ function getAutoUpdateDisabledReason(args: {
   manualInstall: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
+  allowCrossPlatformHotBundle?: boolean;
 }): string | null {
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
@@ -402,6 +403,7 @@ function getAutoUpdateDisabledReason(args: {
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   }
+  if (args.allowCrossPlatformHotBundle) return null;
   if (args.manualInstall) return null;
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
     return m(
@@ -514,13 +516,16 @@ export const make = Effect.gen(function* () {
       : false;
 
   const packagedFeed = Option.getOrUndefined(appUpdateYmlConfig);
+  const hasForkHotBundle =
+    Option.isSome(hotBundleFeed) && hotBundleFeed.value.currentShellAbiHash.length > 0;
   const feedKind: "fork" | "mock" | "none" =
     config.mockUpdates && policy.message === null && packagedFeed?.provider !== "github"
       ? "mock"
-      : packagedFeed === undefined
-        ? "none"
-        : "fork";
+      : packagedFeed !== undefined || (environment.isPackaged && hasForkHotBundle)
+        ? "fork"
+        : "none";
   const usesForkFeed = Effect.succeed(feedKind === "fork");
+  const forkHotBundleAvailable = feedKind === "fork" && hasForkHotBundle;
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
     (feed) =>
@@ -530,8 +535,10 @@ export const make = Effect.gen(function* () {
           feed.repo === FORK_RELEASE_REPOSITORY.repo)),
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
+  // Fork hot-bundle OTA writes only to ~/.t3/hot-bundles and relaunches, so it works on all layouts.
   const userId = yield* HostProcess.UserId;
   const manualInstall =
+    !forkHotBundleAvailable &&
     (feedKind === "mock" || officialFeed) &&
     environment.platform === "linux" &&
     environment.isPackaged &&
@@ -558,6 +565,7 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig: feedKind !== "none",
+        allowCrossPlatformHotBundle: forkHotBundleAvailable,
       }),
     );
   });
@@ -676,20 +684,25 @@ export const make = Effect.gen(function* () {
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
-    if (
-      (yield* usesForkFeed) &&
-      Option.isSome(hotBundleFeed) &&
-      hotBundleFeed.value.currentShellAbiHash.length > 0
-    ) {
+    if (forkHotBundleAvailable && Option.isSome(hotBundleFeed)) {
       const feed = hotBundleFeed.value;
       const manifestResult = yield* feed.fetchLatestManifest.pipe(
         Effect.catchTags({
           HotBundleError: (error) =>
-            logUpdaterWarning("fork hot-bundle check failed; falling back to native updater", {
+            logUpdaterWarning("fork hot-bundle check failed", {
               errorTag: error._tag,
               operation: error.operation,
               detail: error.detail,
-            }).pipe(Effect.as(Option.none<HotBundleManifest>())),
+            }).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                    channel: "latest",
+                    cause: error,
+                  }),
+                ),
+              ),
+            ),
         }),
       );
       if (Option.isSome(manifestResult)) {
@@ -881,24 +894,26 @@ export const make = Effect.gen(function* () {
     const offered = yield* Ref.get(updateStateRef);
     let state = offered;
     return yield* Effect.gen(function* () {
+      let checkFailure: Option.Option<ElectronUpdater.ElectronUpdaterCheckForUpdatesError> =
+        Option.none();
       if (source === "explicit") {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
-        const checked = yield* runUpdaterCheck(
+        checkFailure = yield* runUpdaterCheck(
           offered.channel !== desktopUpdateChannelOf(environment.appVersion),
         ).pipe(
-          Effect.as(true),
-          // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
+          Effect.as(Option.none<ElectronUpdater.ElectronUpdaterCheckForUpdatesError>()),
+          // A failed check keeps the earlier offer (hot-bundle or electron-updater), so it still downloads.
           Effect.catchTags({
             ElectronUpdaterCheckForUpdatesError: (error) =>
               logUpdaterWarning(error.message, {
                 errorTag: error._tag,
                 cause: describeUpdateErrorCause(error.cause),
-              }).pipe(Effect.as(false)),
+              }).pipe(Effect.as(Option.some(error))),
           }),
         );
         // That earlier result can be older than the version a recovery must restore.
-        if (!checked && minimumVersion !== undefined) {
+        if (Option.isSome(checkFailure) && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
           return { accepted: true, completed: false };
         }
@@ -945,6 +960,12 @@ export const make = Effect.gen(function* () {
           downloadedFile: staged.mainEntryPath,
         });
         return { accepted: true, completed: true };
+      }
+      if (forkHotBundleAvailable && Option.isSome(checkFailure)) {
+        yield* failDownload(
+          `${checkFailure.value.message} ${describeUpdateErrorCause(checkFailure.value.cause)}`,
+        );
+        return { accepted: true, completed: false };
       }
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
