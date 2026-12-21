@@ -55,6 +55,7 @@ import {
   getWindowFullscreenState,
   openExternal,
   readMedia,
+  takeWslImagePaste,
   writeClipboardPng,
   restartAudioService,
   openSystemSettings,
@@ -179,6 +180,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getPendingOpenWorkspace);
   yield* ipc.handle(ackOpenWorkspace);
   yield* ipc.handle(readMedia);
+  yield* ipc.handle(takeWslImagePaste);
   yield* ipc.handle(writeClipboardPng);
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);

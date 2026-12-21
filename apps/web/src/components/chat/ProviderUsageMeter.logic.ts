@@ -1,9 +1,9 @@
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
 import { type LimitPace, paceOf } from "@t3tools/shared/usageLimits";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type UsageTone = "ok" | "warning" | "critical";
 
@@ -102,7 +102,7 @@ export function presentUsageWindows(
 export function formatUsageReset(
   window: UsageWindowPresentation,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   midSentence = false,
 ): string {
   if (window.isExpired) return resolve(msg("Window has reset · waiting for fresh data"));

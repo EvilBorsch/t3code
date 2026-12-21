@@ -13,9 +13,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/cli";
 
-import { makeCli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import { PersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import {
   DesktopAppResolver,
@@ -111,9 +110,7 @@ it.effect(
   "t3 <path> hands the workspace to an installed desktop app instead of starting a server",
   () =>
     Effect.gen(function* () {
-      const error = yield* Command.runWith(makeCli(), { version: "0.0.0" })([
-        "./missing-workspace",
-      ]).pipe(
+      const error = yield* runCliWith(["./missing-workspace"], { version: "0.0.0" }).pipe(
         Effect.provideService(DesktopAppResolver, installedDesktopApp),
         Effect.provide(
           Layer.mergeAll(
@@ -152,7 +149,7 @@ it.effect("bare t3 stays a server launch when a desktop app is installed", () =>
           NodeFSP.writeFile(NodePath.join(stateDir, "server-runtime.json"), record),
         );
 
-        const error = yield* Command.runWith(makeCli(), { version: "0.0.0" })([]).pipe(
+        const error = yield* runCliWith([], { version: "0.0.0" }).pipe(
           Effect.provideService(DesktopAppResolver, installedDesktopApp),
           Effect.provide(
             Layer.mergeAll(

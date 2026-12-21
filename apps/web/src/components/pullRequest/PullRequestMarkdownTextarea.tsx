@@ -218,6 +218,7 @@ export function PullRequestMarkdownTextarea({
     flushSync(() => onValueChange(next.text));
     element.setSelectionRange(next.cursor, next.cursor);
     setCaret(next.cursor);
+    if (next.stillTriggers) setDismissedAt(trigger.rangeStart);
   };
 
   return (
@@ -317,7 +318,8 @@ export function PullRequestMarkdownTextarea({
                   aria-selected={index === activeIndex}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                    index === activeIndex && "bg-accent text-accent-foreground",
+                    index === activeIndex &&
+                      "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
                   onMouseMove={() => {
                     if (index !== activeIndex) setHighlight({ query: trigger?.query ?? "", index });

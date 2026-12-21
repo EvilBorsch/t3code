@@ -3,6 +3,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { enableRuntimeCompileCache } from "../../../scripts/lib/compile-cache.ts";
 import { enablePreparedServerCache } from "../../../scripts/lib/server-compile-cache.ts";
 
 interface NodeModuleInternal {
@@ -77,7 +78,7 @@ try {
       process.env.ELECTRON_RUN_AS_NODE === "1" &&
       enablePreparedServerCache(process.argv[1] ?? "", directory);
     if (!prepared && !process.env.APPIMAGE) {
-      NodeModule.enableCompileCache(directory);
+      enableRuntimeCompileCache(directory);
     }
   }
 } catch {}

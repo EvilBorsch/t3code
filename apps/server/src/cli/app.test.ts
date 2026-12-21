@@ -16,10 +16,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
-import { Command } from "effect/cli";
 import { describe, expect } from "vite-plus/test";
 
-import { makeCli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import { DesktopAppResolver } from "./desktopLaunch.ts";
 
 // Node reads this variable itself, so the test must set the real process environment.
@@ -33,7 +32,7 @@ const setProcessEnv = (name: string, value: string) => {
 };
 
 const runCli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
-  Command.runWith(makeCli(), { version: "0.0.0" })(args).pipe(
+  runCliWith(args, { version: "0.0.0" }).pipe(
     // A desktop app installed on the test machine would take bare `t3` launches.
     Effect.provideService(DesktopAppResolver, () => Option.none()),
     Effect.provide(
