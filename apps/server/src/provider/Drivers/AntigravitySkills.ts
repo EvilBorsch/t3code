@@ -563,29 +563,67 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     return undefined;
   });
 
-  const pluginsDirectory = path.join(input.profileDirectory, "config", "plugins");
-  const plugins = yield* readIfPresent(
-    fileSystem.readDirectoryEntries(pluginsDirectory),
-    pluginsDirectory,
-  );
-  if (plugins !== undefined && plugins.length > 0) {
-    const configPath = path.join(input.profileDirectory, "config", "config.json");
+  const readPluginPreferencesFrom = Effect.fn("readAntigravityPluginPreferences")(function* (
+    configPath: string,
+  ) {
     const configInfo = yield* readIfPresent(fileSystem.stat(configPath), configPath);
-    if (configInfo?.type === "File" && configInfo.size > BigInt(MAX_SKILL_BYTES)) {
+    if (configInfo?.type !== "File") return undefined;
+    if (configInfo.size > BigInt(MAX_SKILL_BYTES)) {
       return yield* new AntigravitySkillsProbeError({
         reason: "scan-budget-exhausted",
         path: configPath,
       });
     }
-    const config =
-      configInfo?.type === "File"
-        ? yield* readIfPresent(fileSystem.readFileString(configPath), configPath)
-        : undefined;
-    const preferences = config === undefined ? undefined : decodePluginPreferences(config);
-    const pluginPreferences = preferences?._tag === "Some" ? preferences.value.plugins : undefined;
+    const config = yield* readIfPresent(fileSystem.readFileString(configPath), configPath);
+    if (config === undefined) return undefined;
+    const preferences = decodePluginPreferences(config);
+    return preferences._tag === "Some" ? preferences.value.plugins : undefined;
+  });
+
+  const globalPluginPreferences = yield* readPluginPreferencesFrom(
+    path.join(input.userHome, ".gemini", "config", "config.json"),
+  );
+  const profilePluginPreferences = yield* readPluginPreferencesFrom(
+    path.join(input.profileDirectory, "config", "config.json"),
+  );
+  const pluginPreferences = {
+    ...globalPluginPreferences,
+    ...profilePluginPreferences,
+  };
+
+  const scannedPluginDirs = new Set<string>();
+  const seenPluginNames = new Set<string>();
+
+  const scanPluginContainer = Effect.fn("scanAntigravityPluginContainer")(function* (
+    pluginsDirectory: string,
+    filter: SkillEntryFilter = EMPTY_SKILL_FILTER,
+  ) {
+    const resolvedContainer = yield* fileSystem
+      .realPath(pluginsDirectory)
+      .pipe(Effect.orElseSucceed(() => path.resolve(pluginsDirectory)));
+    if (
+      filter.includeGroups.length === 0 &&
+      filter.excludeNames.length === 0 &&
+      scannedPluginDirs.has(resolvedContainer)
+    ) {
+      return;
+    }
+    const plugins = yield* readIfPresent(
+      fileSystem.readDirectoryEntries(pluginsDirectory),
+      pluginsDirectory,
+    );
+    if (plugins === undefined || plugins.length === 0) return;
+    if (filter.includeGroups.length === 0 && filter.excludeNames.length === 0) {
+      scannedPluginDirs.add(resolvedContainer);
+    }
     for (const { name: plugin, type } of plugins.toSorted(compareEntryNames)) {
-      const enabled = pluginPreferences?.[plugin]?.enabled;
-      if (enabled === false) continue;
+      if (!matchesSkillFilter(plugin, filter)) continue;
+      if (seenPluginNames.has(plugin)) continue;
+      const enabled = pluginPreferences[plugin]?.enabled;
+      if (enabled === false) {
+        seenPluginNames.add(plugin);
+        continue;
+      }
       const pluginDirectory = path.join(pluginsDirectory, plugin);
       const pluginType = yield* readIfPresent(
         resolveEntryType(fileSystem, pluginDirectory, type),
@@ -594,6 +632,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       if (pluginType !== "Directory") continue;
       const manifestSkillPaths = yield* readPluginSkillPaths(pluginDirectory, enabled);
       if (manifestSkillPaths === undefined) continue;
+      seenPluginNames.add(plugin);
       yield* scanDirectory(
         path.join(pluginDirectory, "skills"),
         "user",
@@ -605,7 +644,82 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
         yield* scanDirectory(skillPath, "user", "manifest", EMPTY_SKILL_FILTER, plugin);
       }
     }
+  });
+
+  const scanPluginsConfig = Effect.fn("scanAntigravityPluginsConfig")(function* (
+    configPath: string,
+    baseDir: string,
+    home: string | undefined,
+    filter: SkillEntryFilter,
+    visitedConfigs: ReadonlySet<string>,
+    depth: number,
+  ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
+    if (depth > MAX_INHERIT_DEPTH) return;
+    const resolvedConfigPath = path.resolve(configPath);
+    if (visitedConfigs.has(resolvedConfigPath)) return;
+    const configInfo = yield* readIfPresent(
+      fileSystem.stat(resolvedConfigPath),
+      resolvedConfigPath,
+    );
+    if (configInfo?.type !== "File") return;
+    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+    if (configInfo.size > BigInt(byteLimit)) {
+      return yield* new AntigravitySkillsProbeError({
+        reason: "scan-budget-exhausted",
+        path: resolvedConfigPath,
+      });
+    }
+    const raw = yield* readIfPresent(
+      fileSystem.readFileString(resolvedConfigPath),
+      resolvedConfigPath,
+    );
+    if (raw === undefined) return;
+    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
+    const parsed = decodeSkillsConfig(raw);
+    if (parsed._tag === "None") return;
+
+    const nextVisited = new Set(visitedConfigs);
+    nextVisited.add(resolvedConfigPath);
+    for (const inherited of parsed.value.inherits ?? []) {
+      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, home);
+      yield* scanPluginsConfig(
+        inheritedPath,
+        path.dirname(inheritedPath),
+        home,
+        narrowSkillFilter(filter, inherited),
+        nextVisited,
+        depth + 1,
+      );
+    }
+    for (const entry of parsed.value.entries ?? []) {
+      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, home);
+      yield* scanPluginContainer(entryDirectory, narrowSkillFilter(filter, entry));
+    }
+  });
+
+  yield* scanPluginContainer(path.join(input.profileDirectory, "config", "plugins"));
+  for (const config of [
+    {
+      configPath: path.join(input.profileDirectory, "config", "plugins.json"),
+      baseDir: path.join(input.profileDirectory, "config"),
+      home: input.expandsHome ? input.userHome : undefined,
+    },
+    {
+      configPath: path.join(input.userHome, ".gemini", "config", "plugins.json"),
+      baseDir: path.join(input.userHome, ".gemini", "config"),
+      home: input.expandsHome ? input.userHome : undefined,
+    },
+  ]) {
+    yield* scanPluginsConfig(
+      config.configPath,
+      config.baseDir,
+      config.home,
+      EMPTY_SKILL_FILTER,
+      new Set(),
+      0,
+    );
   }
+  yield* scanPluginContainer(path.join(input.userHome, ".gemini", "config", "plugins"));
   // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
   // wins, and optional: one it cannot read, or a budget already spent, keeps the skills found so far.
   yield* scanDirectory(

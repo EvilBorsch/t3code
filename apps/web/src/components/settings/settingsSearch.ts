@@ -1317,6 +1317,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "harness-plugins",
+    title: msg("Harness plugins"),
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [
+      msg(
+        "plugins superpowers hyperframes impeccable antigravity claude codex opencode enable disable",
+      ),
+    ],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",

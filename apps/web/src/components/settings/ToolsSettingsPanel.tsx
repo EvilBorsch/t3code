@@ -6,12 +6,14 @@ import {
   suggestMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
+  type AgentPlugin,
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
   type ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -48,9 +50,11 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
+import { Badge } from "../ui/badge";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -346,6 +350,17 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           switchLockedReason={agentServersLockedReason}
           editDisabledReason={editDisabledReason}
           onImport={servers.importServer}
+        />
+      ) : null}
+      {canManage ? (
+        <AgentPluginRows
+          environmentId={environmentId}
+          canToggle={canManage && !projectScoped}
+          disabledReason={
+            projectScoped
+              ? gt`Harness plugins apply to the whole environment. Select All projects to change them.`
+              : undefined
+          }
         />
       ) : null}
       {rememberedApprovals.length > 0 ? (
@@ -1453,5 +1468,203 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
       />
       {source.agent}
     </span>
+  );
+}
+
+function pluginRowKey(plugin: AgentPlugin): string {
+  return `${plugin.driver}:${plugin.instanceId ?? ""}:${plugin.id}`;
+}
+
+function AgentPluginRows({
+  environmentId,
+  canToggle,
+  disabledReason,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly canToggle: boolean;
+  readonly disabledReason: string | undefined;
+}) {
+  const gt = useGT();
+  const query = useEnvironmentQuery(
+    serverEnvironment.agentPlugins({ environmentId, input: {} }),
+    useMessages(),
+  );
+  const setPluginEnabled = useAtomCommand(serverEnvironment.setAgentPluginEnabled);
+  const [agentFilter, setAgentFilter] = useState<string>("all");
+  const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  const handleToggle = (plugin: AgentPlugin, nextEnabled: boolean) => {
+    const key = pluginRowKey(plugin);
+    setPendingKeys((prev) => new Set(prev).add(key));
+    void setPluginEnabled({
+      environmentId,
+      input: {
+        driver: plugin.driver,
+        id: plugin.id,
+        enabled: nextEnabled,
+        ...(plugin.instanceId !== undefined ? { instanceId: plugin.instanceId } : {}),
+      },
+    })
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not update plugin`,
+          description: thrownErrorMessage(error),
+        });
+      })
+      .finally(() => {
+        setPendingKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      });
+  };
+
+  const section = (children: ReactNode, filter?: ReactNode) => (
+    <SettingsSection
+      id="harness-plugins"
+      title={gt`Harness plugins`}
+      description={
+        <T>
+          Plugins installed in your CLI harnesses (Antigravity, Claude Code, Codex, OpenCode).
+          Toggle them here without duplicating files.
+        </T>
+      }
+      headerAction={filter}
+    >
+      {children}
+    </SettingsSection>
+  );
+
+  if (query.data === null) {
+    return section(
+      query.error === null ? (
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-2 text-muted-foreground">
+              <Spinner size="sm" tone="muted" />
+              <T>Reading harness plugins</T>
+            </span>
+          }
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+        />
+      ) : (
+        <SettingsRow
+          title={<T>Could not read harness plugins</T>}
+          description={<span role="alert">{query.error}</span>}
+          control={
+            <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+              <T>Try again</T>
+            </Button>
+          }
+        />
+      ),
+    );
+  }
+
+  const allPlugins = query.data.plugins;
+  if (allPlugins.length === 0) {
+    return section(
+      <SettingsRow
+        title={<T>No harness plugins installed</T>}
+        description={
+          <T>Plugins added through your CLI harnesses will appear here automatically.</T>
+        }
+      />,
+    );
+  }
+
+  const agents = [...new Set(allPlugins.map((plugin) => plugin.agent))];
+  const effectiveFilter = agents.includes(agentFilter) ? agentFilter : "all";
+  const visiblePlugins =
+    effectiveFilter === "all"
+      ? allPlugins
+      : allPlugins.filter((plugin) => plugin.agent === effectiveFilter);
+
+  const filterControl =
+    agents.length > 1 ? (
+      <Select
+        value={effectiveFilter}
+        onValueChange={(value) => {
+          if (value !== null) setAgentFilter(value);
+        }}
+      >
+        <SelectTrigger size="sm" aria-label={gt`Filter harness plugins by agent`}>
+          <SelectValue>
+            {effectiveFilter === "all" ? gt`All harnesses` : effectiveFilter}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value="all">{gt`All harnesses`}</SelectItem>
+          {agents.map((agent) => (
+            <SelectItem key={agent} value={agent}>
+              {agent}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    ) : undefined;
+
+  return section(
+    <>
+      {visiblePlugins.map((plugin) => {
+        const key = pluginRowKey(plugin);
+        const busy = pendingKeys.has(key);
+        const metaParts = [
+          plugin.agent,
+          ...(plugin.source && plugin.source !== plugin.name ? [plugin.source] : []),
+          ...(plugin.skillCount !== undefined && plugin.skillCount > 0
+            ? [gt`${{ count: plugin.skillCount }} skills`]
+            : []),
+        ];
+        const summaryText = plugin.description
+          ? `${metaParts.join(" · ")}: ${plugin.description}`
+          : metaParts.join(" · ");
+
+        return (
+          <SettingsRow
+            key={key}
+            title={
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <ProviderInstanceIcon
+                  driverKind={plugin.driver}
+                  displayName={plugin.agent}
+                  badgeContent="none"
+                  iconClassName="size-3.5"
+                />
+                <span
+                  className={cn(
+                    "min-w-0 truncate font-medium",
+                    !plugin.enabled && "text-muted-foreground",
+                  )}
+                >
+                  {plugin.name}
+                </span>
+                {plugin.version ? (
+                  <Badge variant="outline" size="sm">
+                    {plugin.version}
+                  </Badge>
+                ) : null}
+              </span>
+            }
+            description={summaryText}
+            control={
+              <EditControl lockedReason={undefined} disabledReason={disabledReason}>
+                <Switch
+                  aria-label={gt`Toggle ${{ plugin: plugin.name }} in ${{ agent: plugin.agent }}`}
+                  checked={plugin.enabled}
+                  disabled={!canToggle || !plugin.canToggle || busy}
+                  onCheckedChange={(checked) => handleToggle(plugin, checked)}
+                />
+              </EditControl>
+            }
+          />
+        );
+      })}
+    </>,
+    filterControl,
   );
 }

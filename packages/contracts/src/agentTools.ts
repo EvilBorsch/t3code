@@ -268,6 +268,51 @@ export type AgentMcpServer = typeof AgentMcpServer.Type;
 export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
 export type AgentMcpServers = typeof AgentMcpServers.Type;
 
+// ── Harness plugins agents load from their own configs ───────────────
+
+export const AgentPlugin = Schema.Struct({
+  /** Stable plugin identifier within the harness (e.g. "superpowers", "hyperframes@hyperframes"). */
+  id: TrimmedNonEmptyString,
+  /** Display name shown in Settings → Tools. */
+  name: TrimmedNonEmptyString,
+  /** Harness driver that owns this plugin. */
+  driver: ProviderDriverKind,
+  /** Human-readable harness label (e.g. "Antigravity", "Claude Code", "Codex", "OpenCode"). */
+  agent: TrimmedNonEmptyString,
+  /** Provider instance ID when scoped to a non-default home directory. */
+  instanceId: Schema.optionalKey(ProviderInstanceId),
+  enabled: Schema.Boolean,
+  version: Schema.optionalKey(Schema.String),
+  description: Schema.optionalKey(Schema.String),
+  /** Marketplace, source label, or package spec. */
+  source: Schema.optionalKey(Schema.String),
+  /** Number of bundled skills when discoverable on disk. */
+  skillCount: Schema.optionalKey(Schema.Number),
+  /** Plugin directory path or package specifier. */
+  location: Schema.optionalKey(Schema.String),
+  canToggle: Schema.Boolean,
+});
+export type AgentPlugin = typeof AgentPlugin.Type;
+
+export const AgentPlugins = Schema.Struct({ plugins: Schema.Array(AgentPlugin) });
+export type AgentPlugins = typeof AgentPlugins.Type;
+
+export const AgentPluginSetEnabledInput = Schema.Struct({
+  driver: ProviderDriverKind,
+  id: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  instanceId: Schema.optionalKey(ProviderInstanceId),
+});
+export type AgentPluginSetEnabledInput = typeof AgentPluginSetEnabledInput.Type;
+
+export class AgentPluginSetEnabledError extends Schema.TaggedError<AgentPluginSetEnabledError>()(
+  "AgentPluginSetEnabledError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
 const mcpServerNameBase = (name: string) =>
   name
     .toLowerCase()

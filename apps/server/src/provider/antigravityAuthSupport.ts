@@ -330,11 +330,16 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
 const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
+  ["config", "AGENTS.md"],
+  ["config", "GEMINI.md"],
   ["config", "mcp_config.json"],
 ] as const;
 
-const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown), {
+  space: 2,
+});
 const decodeJsonObject = Schema.decodeUnknownOption(JsonObject);
+const encodeJsonObject = Schema.encodeSync(JsonObject);
 
 function isEmptyMcpConfigPlaceholder(content: string): boolean {
   if (content.trim().length === 0) return true;
@@ -492,22 +497,210 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
   },
 );
 
-/** Private GEMINI_HOME isolates credentials and hooks; link global rules, MCP servers and, as a fallback, skills from the real ~/.gemini. */
+/**
+ * Mirror of syncAntigravityUserSkillsConfig for plugins: references ~/.gemini/config/plugins and
+ * inherits ~/.gemini/config/plugins.json so CLI-installed plugins work inside the isolated
+ * GEMINI_HOME without copying or duplicating plugin directories.
+ */
+const syncAntigravityUserPluginsConfig = Effect.fn("syncAntigravityUserPluginsConfig")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+  }): Effect.fn.Return<
+    "synced" | "profile-owned" | "failed",
+    never,
+    FileSystem.FileSystem | Path.Path
+  > {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const userGemini = path.join(input.userHome, ".gemini");
+    const userPluginsDir = path.join(userGemini, "config", "plugins");
+    const userPluginsJson = path.join(userGemini, "config", "plugins.json");
+    const profilePluginsJson = path.join(input.profileDirectory, "config", "plugins.json");
+    const isType = (target: string, type: FileSystem.File.Type) =>
+      fs.stat(target).pipe(
+        Effect.map((info) => info.type === type),
+        Effect.orElseSucceed(() => false),
+      );
+
+    return yield* Effect.gen(function* () {
+      if (yield* isSymlink(fs, path.dirname(profilePluginsJson))) return "profile-owned" as const;
+      const entries = (yield* isType(userPluginsDir, "Directory"))
+        ? [{ path: userPluginsDir }]
+        : [];
+      const inherits = (yield* isType(userPluginsJson, "File")) ? [{ path: userPluginsJson }] : [];
+      const desired =
+        entries.length === 0 && inherits.length === 0
+          ? undefined
+          : `${encodeProfileSkillsConfig({
+              ...(inherits.length > 0 ? { inherits } : {}),
+              ...(entries.length > 0 ? { entries } : {}),
+            })}\n`;
+
+      const linkTarget = yield* fs.readLink(profilePluginsJson).pipe(
+        Effect.map((target): string | undefined => target),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const isLegacyLink =
+        linkTarget !== undefined &&
+        path.resolve(path.dirname(profilePluginsJson), linkTarget) ===
+          path.resolve(userPluginsJson);
+      if (linkTarget !== undefined && !isLegacyLink) return "profile-owned" as const;
+      const current = isLegacyLink
+        ? undefined
+        : yield* fs.readFileString(profilePluginsJson).pipe(
+            Effect.map((text): string | undefined => text),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+          );
+      if (current !== undefined && current !== "" && current !== desired) {
+        const references = Option.getOrUndefined(decodeProfileSkillsConfig(current));
+        const hasInherits =
+          references?.inherits !== undefined &&
+          references.inherits.length === 1 &&
+          references.inherits[0]?.path === userPluginsJson;
+        const hasEntries =
+          references?.entries !== undefined &&
+          references.entries.length === 1 &&
+          references.entries[0]?.path === userPluginsDir;
+        const isGenerated =
+          references !== undefined &&
+          `${encodeProfileSkillsConfig(references)}\n` === current &&
+          (references.inherits === undefined || hasInherits) &&
+          (references.entries === undefined || hasEntries) &&
+          (hasInherits || hasEntries);
+        if (!isGenerated) return "profile-owned" as const;
+      }
+
+      if (desired === undefined) {
+        if (isLegacyLink || current !== undefined) {
+          yield* fs
+            .remove(profilePluginsJson)
+            .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
+        }
+      } else if (isLegacyLink) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const tempPath = yield* fs.makeTempFileScoped({
+              directory: path.dirname(profilePluginsJson),
+              prefix: "t3-plugins-",
+            });
+            yield* fs.writeFileString(tempPath, desired);
+            yield* fs.rename(tempPath, profilePluginsJson);
+          }),
+        );
+      } else if (current !== desired) {
+        yield* writeFileStringAtomically({ filePath: profilePluginsJson, contents: desired });
+      }
+      return "synced" as const;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Antigravity user plugins are not referenced from the profile.", {
+          profilePluginsJson,
+          error,
+        }).pipe(Effect.as("failed" as const)),
+      ),
+    );
+  },
+);
+
+/**
+ * Syncs plugin enable/disable entries from ~/.gemini/config/config.json into the isolated profile's
+ * config.json while preserving profile-local keys (such as built-in swarm).
+ */
+const syncAntigravityPluginPreferences = Effect.fn("syncAntigravityPluginPreferences")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+  }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const globalConfigPath = path.join(input.userHome, ".gemini", "config", "config.json");
+    const profileConfigPath = path.join(input.profileDirectory, "config", "config.json");
+
+    yield* Effect.gen(function* () {
+      const globalRaw = yield* fs
+        .readFileString(globalConfigPath)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (globalRaw === undefined) return;
+      const globalObj = Option.getOrUndefined(decodeJsonObject(globalRaw));
+      const globalPlugins = globalObj?.plugins;
+      if (
+        typeof globalPlugins !== "object" ||
+        globalPlugins === null ||
+        Array.isArray(globalPlugins)
+      ) {
+        return;
+      }
+
+      const profileRaw = yield* fs
+        .readFileString(profileConfigPath)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      const profileObj =
+        profileRaw !== undefined ? (Option.getOrUndefined(decodeJsonObject(profileRaw)) ?? {}) : {};
+      const existingPlugins =
+        typeof profileObj.plugins === "object" &&
+        profileObj.plugins !== null &&
+        !Array.isArray(profileObj.plugins)
+          ? { ...(profileObj.plugins as Record<string, unknown>) }
+          : {};
+
+      let changed = false;
+      for (const [pluginName, entry] of Object.entries(globalPlugins as Record<string, unknown>)) {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+        const enabled = (entry as Record<string, unknown>).enabled;
+        if (typeof enabled !== "boolean") continue;
+        const currentEntry = existingPlugins[pluginName];
+        const currentEnabled =
+          typeof currentEntry === "object" && currentEntry !== null && !Array.isArray(currentEntry)
+            ? (currentEntry as Record<string, unknown>).enabled
+            : undefined;
+        if (currentEnabled !== enabled) {
+          existingPlugins[pluginName] = {
+            ...(typeof currentEntry === "object" &&
+            currentEntry !== null &&
+            !Array.isArray(currentEntry)
+              ? (currentEntry as Record<string, unknown>)
+              : {}),
+            enabled,
+          };
+          changed = true;
+        }
+      }
+      if (!changed) return;
+
+      const next = `${encodeJsonObject({ ...profileObj, plugins: existingPlugins })}\n`;
+      yield* writeFileStringAtomically({ filePath: profileConfigPath, contents: next });
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Antigravity plugin preferences could not be synced into the profile.", {
+          profileConfigPath,
+          error,
+        }),
+      ),
+    );
+  },
+);
+
+/** Private GEMINI_HOME isolates credentials and hooks; link global rules, MCP servers and, as a fallback, skills and plugins from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
   readonly linkSkillDirectories: boolean;
+  readonly linkPluginDirectory: boolean;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const userGemini = path.join(input.userHome, ".gemini");
   const links = antigravityUserSkillDirectories(path, input.profileDirectory);
   const targets = antigravityUserSkillDirectories(path, userGemini);
+  const pluginLink = path.join(input.profileDirectory, "config", "plugins");
+  const pluginTarget = path.join(userGemini, "config", "plugins");
   const directoryType = input.platform === "win32" ? "junction" : "dir";
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    [pluginLink, pluginTarget, directoryType],
     [
       path.join(input.profileDirectory, "config", "rules"),
       path.join(userGemini, "config", "rules"),
@@ -530,7 +723,8 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       if (parentDir !== input.profileDirectory && (yield* isSymlink(fs, parentDir))) return;
       const retireSkillLink =
         !input.linkSkillDirectories && (link === links[0] || link === links[1]);
-      if (retireSkillLink || !(yield* fs.exists(target))) {
+      const retirePluginLink = !input.linkPluginDirectory && link === pluginLink;
+      if (retireSkillLink || retirePluginLink || !(yield* fs.exists(target))) {
         // We create absolute links. Normalizing a custom link can collapse ".." across a symlink.
         const previous = yield* fs.readLink(link).pipe(Effect.option);
         if (Option.isSome(previous) && previous.value === target) yield* fs.remove(link);
@@ -784,11 +978,20 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     profileDirectory: geminiHome,
     userHome,
   });
+  const pluginsSync = yield* syncAntigravityUserPluginsConfig({
+    profileDirectory: geminiHome,
+    userHome,
+  });
+  yield* syncAntigravityPluginPreferences({
+    profileDirectory: geminiHome,
+    userHome,
+  });
   yield* linkAntigravityUserConfig({
     profileDirectory: geminiHome,
     userHome,
     platform,
     linkSkillDirectories: skillsSync !== "synced",
+    linkPluginDirectory: pluginsSync !== "synced",
   });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({

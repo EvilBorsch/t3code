@@ -1322,6 +1322,11 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
+  const agentPluginsRevision = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(Atom.withLabel(`environment-data:server:agent-plugins-rev:${environmentId}`)),
+  );
+  const bumpAgentPlugins = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => registry.update(agentPluginsRevision(environmentId), (count) => count + 1));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(
@@ -1551,6 +1556,17 @@ export function createServerEnvironmentAtoms<R, E>(
     agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
+    }),
+    /** Plugins installed in the environment's CLI harnesses. */
+    agentPlugins: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:agent-plugins",
+      tag: WS_METHODS.toolsAgentPlugins,
+      refreshTrigger: ({ environmentId }) => agentPluginsRevision(environmentId),
+    }),
+    setAgentPluginEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-agent-plugin-enabled",
+      tag: WS_METHODS.toolsSetAgentPluginEnabled,
+      onSuccess: ({ environmentId }, registry) => bumpAgentPlugins(registry, environmentId),
     }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",

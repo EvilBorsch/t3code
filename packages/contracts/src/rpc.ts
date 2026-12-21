@@ -8,6 +8,9 @@ import {
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
+  AgentPluginSetEnabledError,
+  AgentPluginSetEnabledInput,
+  AgentPlugins,
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
@@ -649,6 +652,8 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  toolsAgentPlugins: "tools.agentPlugins",
+  toolsSetAgentPluginEnabled: "tools.setAgentPluginEnabled",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -1036,6 +1041,20 @@ const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   payload: Schema.Struct({}),
   success: AgentMcpServers,
   error: EnvironmentAuthorizationError,
+});
+
+/** Plugins installed in the environment's CLI harnesses (Antigravity, Claude Code, Codex, OpenCode). */
+const WsToolsAgentPluginsRpc = Rpc.make(WS_METHODS.toolsAgentPlugins, {
+  payload: Schema.Struct({}),
+  success: AgentPlugins,
+  error: EnvironmentAuthorizationError,
+});
+
+/** Toggle a harness plugin on or off in its CLI config (and synced isolated profile). */
+const WsToolsSetAgentPluginEnabledRpc = Rpc.make(WS_METHODS.toolsSetAgentPluginEnabled, {
+  payload: AgentPluginSetEnabledInput,
+  success: AgentPlugins,
+  error: Schema.Union([AgentPluginSetEnabledError, EnvironmentAuthorizationError]),
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -2800,6 +2819,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsToolsAgentPluginsRpc,
+  WsToolsSetAgentPluginEnabledRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,
