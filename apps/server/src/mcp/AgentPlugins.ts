@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -242,7 +243,20 @@ const listAntigravityPlugins = Effect.fn("AgentPlugins.listAntigravity")(functio
       const explicitEnabled = enabledMap.get(dirName);
       const manifestDisabled = manifest.disabled === true;
       const enabled = explicitEnabled ?? !manifestDisabled;
-      const skillCount = yield* countSkillDirectories(path.join(pluginDir, "skills"));
+      const skillDirs = new Set<string>([path.join(pluginDir, "skills")]);
+      if (typeof manifest.skills === "string" && manifest.skills.trim().length > 0) {
+        skillDirs.add(path.resolve(pluginDir, manifest.skills));
+      } else if (Array.isArray(manifest.skills)) {
+        for (const entry of manifest.skills) {
+          if (typeof entry === "string" && entry.trim().length > 0) {
+            skillDirs.add(path.resolve(pluginDir, entry));
+          }
+        }
+      }
+      let skillCount = 0;
+      for (const skillDir of skillDirs) {
+        skillCount += yield* countSkillDirectories(skillDir);
+      }
       const displayName = stringOf(manifest.displayName) ?? stringOf(manifest.name) ?? dirName;
       const version = stringOf(manifest.version);
       const description = stringOf(manifest.description);
@@ -416,8 +430,11 @@ const listCodexPlugins = Effect.fn("AgentPlugins.listCodex")(function* (input: {
     : undefined;
   const tomlPlugins =
     isRecord(parsedToml) && isRecord(parsedToml.plugins) ? parsedToml.plugins : {};
+  const tomlMarketplaces =
+    isRecord(parsedToml) && isRecord(parsedToml.marketplaces) ? parsedToml.marketplaces : {};
 
-  // Also discover cached third-party plugins under <codexHome>/plugins/cache/<marketplace>/<plugin>.
+  // Only list plugins actually configured in config.toml; plugins/cache is used for metadata lookup
+  // so orphaned/removed remote cache folders do not appear as phantom enabled plugins.
   const pluginEnabledById = new Map<string, boolean>();
   for (const [id, entry] of Object.entries(tomlPlugins)) {
     if (isRecord(entry)) {
@@ -438,19 +455,27 @@ const listCodexPlugins = Effect.fn("AgentPlugins.listCodex")(function* (input: {
     for (const pluginName of pluginNames) {
       const id = `${pluginName}@${marketplace}`;
       const base = path.join(mpDir, pluginName);
-      // Cache layout may be <plugin>/<version> or <plugin> directly.
+      // Cache layout may be <plugin>/<version> or <plugin> directly (ignoring metadata files like .codex-remote-plugin-install.json).
       const directManifest = path.join(base, ".codex-plugin", "plugin.json");
       if (yield* fs.exists(directManifest).pipe(Effect.orElseSucceed(() => false))) {
         pluginDirById.set(id, base);
       } else {
-        const versions = yield* fs
+        const entries = yield* fs
           .readDirectory(base)
           .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-        const latest = [...versions].toSorted().at(-1);
+        const validVersions: Array<string> = [];
+        for (const entry of entries) {
+          const manifestPath = path.join(base, entry, ".codex-plugin", "plugin.json");
+          if (yield* fs.exists(manifestPath).pipe(Effect.orElseSucceed(() => false))) {
+            validVersions.push(entry);
+          }
+        }
+        validVersions.sort((left, right) => {
+          const semverDiff = compareSemverVersions(left, right);
+          return semverDiff !== 0 ? semverDiff : left.localeCompare(right);
+        });
+        const latest = validVersions.at(-1);
         if (latest) pluginDirById.set(id, path.join(base, latest));
-      }
-      if (!pluginEnabledById.has(id)) {
-        pluginEnabledById.set(id, true);
       }
     }
   }
@@ -461,12 +486,23 @@ const listCodexPlugins = Effect.fn("AgentPlugins.listCodex")(function* (input: {
     const separator = id.lastIndexOf("@");
     const shortName = separator > 0 ? id.slice(0, separator) : id;
     const marketplace = separator > 0 ? id.slice(separator + 1) : undefined;
+    const marketplaceEntry =
+      marketplace && isRecord(tomlMarketplaces[marketplace])
+        ? tomlMarketplaces[marketplace]
+        : undefined;
+    const localMarketplaceRoot =
+      marketplaceEntry &&
+      marketplaceEntry.source_type === "local" &&
+      typeof marketplaceEntry.source === "string"
+        ? marketplaceEntry.source.replace(/^\\\\\?\\/, "")
+        : undefined;
 
     const candidateDirs = [
       pluginDirById.get(id),
-      path.join(input.codexHome, ".tmp", "plugins", "plugins", shortName),
       ...(marketplace
         ? [
+            path.join(input.codexHome, ".tmp", "marketplaces", marketplace),
+            path.join(input.codexHome, ".tmp", "marketplaces", marketplace, "plugins", shortName),
             path.join(
               input.codexHome,
               ".tmp",
@@ -477,6 +513,10 @@ const listCodexPlugins = Effect.fn("AgentPlugins.listCodex")(function* (input: {
             ),
           ]
         : []),
+      ...(localMarketplaceRoot
+        ? [localMarketplaceRoot, path.join(localMarketplaceRoot, "plugins", shortName)]
+        : []),
+      path.join(input.codexHome, ".tmp", "plugins", "plugins", shortName),
     ].filter((dir): dir is string => dir !== undefined);
 
     let manifest: Record<string, unknown> | undefined;

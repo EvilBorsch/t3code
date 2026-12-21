@@ -96,6 +96,24 @@ it.effect(
           encodeJson({ plugins: { swarm: { enabled: true } } }),
         );
 
+        // 1b. Antigravity plugin with manifest.skills array (like `agy plugin install pbakaus/impeccable`)
+        const impDir = path.join(homeDir, ".gemini", "config", "plugins", "impeccable");
+        yield* fs.makeDirectory(path.join(impDir, ".claude", "skills", "impeccable"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(impDir, "plugin.json"),
+          encodeJson({
+            name: "impeccable",
+            version: "4.13.16",
+            skills: ["./.claude/skills"],
+          }),
+        );
+        yield* fs.writeFileString(
+          path.join(impDir, ".claude", "skills", "impeccable", "SKILL.md"),
+          "---\nname: impeccable\ndescription: Design fluency\n---\n",
+        );
+
         // 2. Claude Code plugin
         const claudePluginDir = path.join(homeDir, ".claude", "plugins", "cache", "hyperframes");
         yield* fs.makeDirectory(path.join(claudePluginDir, ".claude-plugin"), { recursive: true });
@@ -116,11 +134,65 @@ it.effect(
           encodeJson({ enabledPlugins: { "hyperframes@hyperframes": true } }),
         );
 
-        // 3. Codex plugin
+        // 3. Codex plugin (with semver cache resolution + orphaned cache entry ignored)
         yield* fs.makeDirectory(path.join(homeDir, ".codex"), { recursive: true });
         yield* fs.writeFileString(
           path.join(homeDir, ".codex", "config.toml"),
-          '[plugins."superpowers@openai-curated"]\nenabled = false\n',
+          '[plugins."superpowers@superpowers-dev"]\nenabled = false\n',
+        );
+        const codexSpOld = path.join(
+          homeDir,
+          ".codex",
+          "plugins",
+          "cache",
+          "superpowers-dev",
+          "superpowers",
+          "0.9.0",
+        );
+        const codexSpNew = path.join(
+          homeDir,
+          ".codex",
+          "plugins",
+          "cache",
+          "superpowers-dev",
+          "superpowers",
+          "0.10.0",
+        );
+        const codexOrphan = path.join(
+          homeDir,
+          ".codex",
+          "plugins",
+          "cache",
+          "openai-curated-remote",
+          "work-pets",
+          "0.1.6",
+        );
+        yield* fs.makeDirectory(path.join(codexSpOld, ".codex-plugin"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(codexSpOld, ".codex-plugin", "plugin.json"),
+          encodeJson({ name: "superpowers", version: "0.9.0" }),
+        );
+        yield* fs.makeDirectory(path.join(codexSpNew, ".codex-plugin"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(codexSpNew, ".codex-plugin", "plugin.json"),
+          encodeJson({ name: "superpowers", version: "0.10.0" }),
+        );
+        yield* fs.writeFileString(
+          path.join(
+            homeDir,
+            ".codex",
+            "plugins",
+            "cache",
+            "superpowers-dev",
+            "superpowers",
+            ".codex-remote-plugin-install.json",
+          ),
+          "{}",
+        );
+        yield* fs.makeDirectory(path.join(codexOrphan, ".codex-plugin"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(codexOrphan, ".codex-plugin", "plugin.json"),
+          encodeJson({ name: "work-pets", version: "0.1.6" }),
         );
 
         // 4. OpenCode plugin (v2 `plugins` array)
@@ -136,12 +208,16 @@ it.effect(
         const service = yield* AgentPlugins.AgentPlugins;
         const initial = yield* service.list;
 
-        // Antigravity superpowers appears once even though both global and profile plugins.json point at it.
+        // Antigravity plugins appear once even though both global and profile plugins.json point at them,
+        // and skillCount includes manifest.skills paths (e.g. ./.claude/skills for converted Claude plugins).
         const agyPlugins = initial.plugins.filter((p) => p.driver === "antigravity");
-        assert.equal(agyPlugins.length, 1);
-        assert.equal(agyPlugins[0]?.id, "superpowers");
-        assert.equal(agyPlugins[0]?.enabled, true);
-        assert.equal(agyPlugins[0]?.skillCount, 1);
+        assert.equal(agyPlugins.length, 2);
+        const agySuperpowers = agyPlugins.find((p) => p.id === "superpowers");
+        const agyImpeccable = agyPlugins.find((p) => p.id === "impeccable");
+        assert.equal(agySuperpowers?.enabled, true);
+        assert.equal(agySuperpowers?.skillCount, 1);
+        assert.equal(agyImpeccable?.enabled, true);
+        assert.equal(agyImpeccable?.skillCount, 1);
 
         // Toggle Antigravity plugin off -> reflected in both global and profile config.json while preserving swarm
         const afterAgyOff = yield* service.setEnabled({
@@ -183,15 +259,21 @@ it.effect(
           false,
         );
 
+        // Codex lists only config.toml plugins (ignoring orphaned cache) and resolves highest semver.
+        const codexPlugins = initial.plugins.filter((p) => p.driver === "codex");
+        assert.equal(codexPlugins.length, 1);
+        assert.equal(codexPlugins[0]?.id, "superpowers@superpowers-dev");
+        assert.equal(codexPlugins[0]?.version, "0.10.0");
+
         // Toggle Codex plugin on
         const afterCodexOn = yield* service.setEnabled({
           driver: ProviderDriverKind.make("codex"),
-          id: "superpowers@openai-curated",
+          id: "superpowers@superpowers-dev",
           enabled: true,
         });
         assert.equal(
           afterCodexOn.plugins.find(
-            (p) => p.driver === "codex" && p.id === "superpowers@openai-curated",
+            (p) => p.driver === "codex" && p.id === "superpowers@superpowers-dev",
           )?.enabled,
           true,
         );
