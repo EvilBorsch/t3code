@@ -31,6 +31,7 @@ import {
 } from "@t3tools/provider-acp/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { t3AgentTools } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -827,6 +828,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
         const runtime = yield* flavor.makeRuntime({
           cwd: profileDirectory,
           mcpServers: [],
+          t3Tools: t3AgentTools(undefined),
         } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
         const dispatched = yield* Deferred.make<void>();
         const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
@@ -929,6 +931,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
       const runtime = yield* flavor.makeRuntime({
         cwd: profileDirectory,
         mcpServers: [],
+        t3Tools: t3AgentTools(undefined),
       } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
 
       const first = yield* Effect.forkChild(
@@ -997,6 +1000,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
       const runtime = yield* flavor.makeRuntime({
         cwd: profileDirectory,
         mcpServers: [],
+        t3Tools: t3AgentTools(undefined),
       } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
       yield* runtime.handleSessionUpdate(() => Effect.void);
 
@@ -1063,6 +1067,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
       const runtime = yield* flavor.makeRuntime({
         cwd: profileDirectory,
         mcpServers: [],
+        t3Tools: t3AgentTools(undefined),
       } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
 
       const first = yield* Effect.forkChild(
@@ -1390,7 +1395,7 @@ describe("AntigravityAdapter html_render pages", () => {
         providerInstanceId: instanceId,
         endpoint: "http://127.0.0.1:3773/mcp",
         authorizationHeader: "Bearer antigravity-html-render-token",
-        browserToolsAvailable: true,
+        capabilities: new Set(["orchestration", "html", "preview"]),
       });
       const page = (name: string) => ({
         attachmentId: `${threadId}-${name}-html`,
@@ -2441,6 +2446,59 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect("keeps a long reply final when a background wakeup runs tools before replying", () =>
+      Effect.gen(function* () {
+        const encode = {
+          toolCallId: "call_encode",
+          kind: "execute",
+          title: "node encode.mjs",
+          rawInput: { CommandLine: "node encode.mjs" },
+        } as const;
+        const check = (id: string, command: string) =>
+          u.tc(
+            id,
+            command,
+            "execute",
+            "completed",
+            { CommandLine: command },
+            { output: "ok", exit_code: 0 },
+          );
+        const narration = `The log has the encode's result. ${"Reading it and its size tells whether every frame was written. ".repeat(3)}`;
+        const analysis = `## Codec tradeoffs\n\n${"AV1 keeps screen text sharp at the lowest bitrate. ".repeat(12)}`;
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...encode, status: "in_progress" },
+              u.msg(analysis),
+              AGY_USAGE,
+              // agy reports a model step's usage before that step's tool calls.
+              AGY_USAGE,
+              check("call_ls", "ls -la"),
+              check("call_ps", "ps -ef"),
+              u.msg("The encode is still running."),
+              AGY_USAGE,
+              u.cmdDone(encode, "done"),
+              u.msg(narration),
+              AGY_USAGE,
+              check("call_cat", "cat encode.log"),
+              check("call_stat", "stat encode.log"),
+              u.msg("The encode finished with no errors."),
+              AGY_USAGE,
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("Encode in the background and compare codecs");
+        yield* turn.awaitTerminal();
+
+        const finals = finalAssistantTexts(agy.harness.events());
+        assert.include(finals, analysis);
+        assert.notInclude(finals, narration);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect("marks a steer read at the next model step when no assistant text preceded it", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
@@ -3274,15 +3332,26 @@ describe("AntigravityAdapter workspace change", () => {
 });
 
 describe("AntigravityAdapter session system prompt", () => {
-  it.effect(
-    "carries PR linking once per turn on 1.5.1, which does not advertise a system prompt append",
-    () =>
+  it.effect.each([true, false])(
+    "carries PR linking once per turn on 1.5.1, which does not advertise a system prompt append (PR tools: %s)",
+    (pullRequestTools) =>
       Effect.gen(function* () {
-        const agy = yield* openAgyHarness({ agentVersion: "1.5.1" });
+        const threadId = ThreadId.make("thread-antigravity-system-prompt");
+        const instanceId = ProviderInstanceId.make("antigravity-system-prompt");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-antigravity-system-prompt"),
+          threadId,
+          providerSessionId: "mcp-session-antigravity-system-prompt",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer antigravity-system-prompt-token",
+          capabilities: new Set(pullRequestTools ? ["html", "pull-requests"] : ["html"]),
+        });
+        const agy = yield* openAgyHarness({ agentVersion: "1.5.1", threadId, instanceId });
         yield* agy.thread.turn("open a PR");
         const sent = encodeJson(agy.controller().prompts()[0]?.prompt);
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
-        assert.include(sent, "<pull_request_linking>");
+        assert.equal(sent.includes("<pull_request_linking>"), pullRequestTools);
         assert.isUndefined(agy.controller().attachedInput().sessionMeta?.(agyInit("1.5.1")));
       }).pipe(Effect.provide(layerSession)),
   );

@@ -29,6 +29,7 @@ import {
 } from "@t3tools/provider-acp/testing";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { t3AgentTools } from "@t3tools/provider-core/server/mcpSession";
 import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -981,7 +982,7 @@ describe("AcpRegistryAdapter", () => {
           providerSessionId: "mcp-session-acp-registry-mcp-transport",
           providerInstanceId: instanceId,
           endpoint,
-          browserToolsAvailable: false,
+          capabilities: new Set(["orchestration"]),
         };
         yield* mcpSessions.set({ ...baseSession, authorizationHeader: "Bearer opened-token" });
         let loadActivation: FakeAcpRuntimeAttachment | undefined;
@@ -1088,7 +1089,10 @@ describe("AcpRegistryAdapter", () => {
       Effect.gen(function* () {
         const runtimeBlock = {
           type: "text",
-          text: buildRuntimeInstructions({ harness: "acpRegistry", model: "default" }),
+          text: buildRuntimeInstructions(
+            { harness: "acpRegistry", model: "default" },
+            t3AgentTools(undefined),
+          ),
         };
         const blocks = (n: number) => [
           {
@@ -1099,9 +1103,7 @@ describe("AcpRegistryAdapter", () => {
                     prompt: "test prompt",
                     state: {
                       interactionMode: "default",
-                      hasT3Mcp: false,
-                      hasDeviceTools: false,
-                      hasBrowserTools: false,
+                      tools: t3AgentTools(undefined),
                     },
                   })
                 : "test prompt",

@@ -57,6 +57,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { t3AgentTools } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -290,8 +291,9 @@ const setMcpSession = Effect.fn("setMcpSession")(function* (opts: {
     providerInstanceId: opts.instanceId,
     endpoint: opts.endpoint ?? "http://127.0.0.1:43123/mcp",
     authorizationHeader: opts.token ?? `Bearer ${opts.id}-token`,
-    browserToolsAvailable: opts.browserToolsAvailable ?? true,
-    ...(opts.capabilities === undefined ? {} : { capabilities: opts.capabilities }),
+    capabilities:
+      opts.capabilities ??
+      new Set(["orchestration", ...(opts.browserToolsAvailable === false ? [] : ["preview"])]),
     ...(opts.tools === undefined ? {} : { tools: opts.tools }),
   });
 });
@@ -815,6 +817,101 @@ describe("AcpAdapter", () => {
   );
 
   it.effect(
+    "retries resumable 5xx failures with backoff, recovers, exhausts, and cancels on interrupt",
+    () =>
+      Effect.gen(function* () {
+        const unavailable = {
+          class: "provider_error",
+          message: "No capacity available for model gemini-4-neon-high on the server",
+          code: "UNAVAILABLE",
+          retryable: true,
+        } as const;
+        const promptTexts: Array<string> = [];
+        let checks = 0;
+        let recoversOnCheck = 3;
+        const acp = yield* openAcpHarness({
+          flavor: {
+            steersWithPrompt: () => true,
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                const outcome =
+                  ++checks === recoversOnCheck
+                    ? undefined
+                    : {
+                        failure: unavailable,
+                        threadDisposition: "reusable" as const,
+                        resumeWith: "continue",
+                        resumeRetry: { maxAttempts: 2, baseDelayMs: 1_000, maxDelayMs: 4_000 },
+                      };
+                return () => Effect.succeed(outcome);
+              }),
+          },
+          runtime: {
+            onPrompt: (payload) =>
+              Effect.sync(() => {
+                promptTexts.push(promptText(payload));
+                return END_TURN;
+              }),
+          },
+        });
+        const retryItems = () =>
+          acp
+            .items()
+            .flatMap((item) =>
+              item.type === "error" && item.retry !== undefined
+                ? [{ title: item.title, retry: item.retry }]
+                : [],
+            );
+        const awaitRetry = (attempt: number, after: number) =>
+          acp.harness.awaitMatchingEvent(
+            () =>
+              retryItems()
+                .slice(after)
+                .some((item) => item.retry.attempt === attempt),
+            `retry #${attempt}`,
+          );
+
+        const recovered = yield* acp.thread.startTurn("turn 1");
+        yield* awaitRetry(1, 0);
+        yield* TestClock.adjust("999 millis");
+        assert.lengthOf(promptTexts, 1, "the first retry waits for its backoff");
+        yield* TestClock.adjust("1 millis");
+        yield* awaitRetry(2, 0);
+        yield* TestClock.adjust("2 seconds");
+        assert.equal((yield* recovered.awaitTerminal()).status, "completed");
+        assert.deepEqual(promptTexts.slice(1), ["continue", "continue"]);
+        assert.deepEqual(retryItems(), [
+          { title: "Provider retry", retry: { attempt: 1, maxAttempts: 2, retryDelayMs: 1_000 } },
+          { title: "Provider retry", retry: { attempt: 2, maxAttempts: 2, retryDelayMs: 2_000 } },
+          {
+            title: "Provider recovered",
+            retry: { attempt: 2, maxAttempts: 2, retryDelayMs: 2_000 },
+          },
+        ]);
+
+        recoversOnCheck = Number.POSITIVE_INFINITY;
+        const beforeExhaust = retryItems().length;
+        const exhausted = yield* acp.thread.startTurn("turn 2");
+        yield* awaitRetry(1, beforeExhaust);
+        yield* TestClock.adjust("1 second");
+        yield* awaitRetry(2, beforeExhaust);
+        yield* TestClock.adjust("2 seconds");
+        const failed = yield* exhausted.awaitTerminal();
+        assert.equal(failed.status, "failed");
+        assert.deepEqual(failed.failure, unavailable);
+        assert.deepEqual(promptTexts.slice(4), ["continue", "continue"]);
+
+        const beforeInterrupt = retryItems().length;
+        const interrupted = yield* acp.thread.startTurn("turn 3");
+        yield* awaitRetry(1, beforeInterrupt);
+        yield* interrupted.interrupt();
+        assert.equal((yield* interrupted.awaitTerminal()).status, "interrupted");
+        yield* TestClock.adjust("1 minute");
+        assert.lengthOf(promptTexts, 7, "Stop during the backoff cancels the retry");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
     "fails the turn on an ACP v2 idle error with details, settles its open tool, and accepts the next prompt",
     () =>
       Effect.gen(function* () {
@@ -1085,7 +1182,7 @@ describe("AcpAdapter", () => {
           id: `compaction-${stopReason}`,
           threadId,
           instanceId,
-          capabilities: new Set(["preview"]),
+          capabilities: new Set(["orchestration", "preview"]),
         });
         let promptOrdinal = 0;
         let nextStop: "cancelled" | "error" | undefined;
@@ -1288,6 +1385,27 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("describes only visual replies to an html-only session", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-html-only");
+      const threadId = ThreadId.make("thread-acp-html-only");
+      yield* setMcpSession({
+        id: "html-only",
+        threadId,
+        instanceId,
+        capabilities: new Set(["html"]),
+      });
+      const acp = yield* openAcpHarness({ instanceId, threadId });
+      yield* acp.thread.turn("Chart the results.");
+      const prompt = promptText(acp.controller().prompts().at(-1)!);
+      assert.include(prompt, "<runtime_info>");
+      assert.include(prompt, "html_render");
+      assert.notInclude(prompt, "delegate_task");
+      assert.notInclude(prompt, "t3_background_wait");
+      assert.include(prompt, "Chart the results.");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "reinjects ACP instructions after successful native compact, but not failed compact",
     () =>
@@ -1298,7 +1416,7 @@ describe("AcpAdapter", () => {
           id: "native-compact",
           threadId,
           instanceId,
-          capabilities: new Set(["preview"]),
+          capabilities: new Set(["orchestration", "preview"]),
         });
         let ordinal = 0;
         const acp = yield* openAcpHarness({
@@ -3096,9 +3214,7 @@ describe("AcpAdapter", () => {
               prompt,
               state: {
                 interactionMode: "default",
-                hasT3Mcp: false,
-                hasDeviceTools: false,
-                hasBrowserTools: false,
+                tools: t3AgentTools(undefined),
               },
             });
             yield* ctrl.emitSessionUpdate(u.user(envelope), target, { isReplay: true });
@@ -3122,13 +3238,11 @@ describe("AcpAdapter", () => {
     Effect.gen(function* () {
       const state = {
         interactionMode: "default",
-        hasT3Mcp: false,
-        hasDeviceTools: false,
-        hasBrowserTools: false,
+        tools: t3AgentTools(undefined),
       } as const;
       const prompt = `${"x".repeat(79_997)}END`;
       const envelope = t3AcpPromptWithInstructions({ prompt, state });
-      const runtimeBlock = `\n${buildRuntimeInstructions({ harness: "acp", model: "default" })}`;
+      const runtimeBlock = `\n${buildRuntimeInstructions({ harness: "acp", model: "default" }, t3AgentTools(undefined))}`;
       const replayed = (chunks: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const acp = yield* openAcpHarness({
@@ -5509,7 +5623,7 @@ describe("AcpAdapter", () => {
         providerInstanceId: instanceId,
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer paths-token",
-        browserToolsAvailable: true,
+        capabilities: new Set(["orchestration"]),
         tools: {
           servers: [
             {

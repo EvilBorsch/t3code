@@ -1046,7 +1046,7 @@ it.effect("signing into an environment server from Settings clears its startup f
         providerInstanceId: claude,
         endpoint: "http://127.0.0.1/mcp",
         authorizationHeader: "Bearer test",
-        browserToolsAvailable: false,
+        capabilities: new Set(["orchestration"]),
         tools: { servers: [logsServer], disabledSkills: [], fingerprint: "fp-env" },
       });
       yield* mcpSessions.reportStartup(threadId, claude, "logs", { canDisable: false });
@@ -1092,7 +1092,7 @@ it.effect(
             providerInstanceId: claude,
             endpoint: "http://127.0.0.1/mcp",
             authorizationHeader: "Bearer test",
-            browserToolsAvailable: false,
+            capabilities: new Set(["orchestration"]),
             tools: { servers: [projectLogs], disabledSkills: [], fingerprint: "fp-project" },
             mcpProject: { id: project, servers: new Set(["logs"]) },
           });
@@ -1103,7 +1103,7 @@ it.effect(
             providerInstanceId: claude,
             endpoint: "http://127.0.0.1/mcp",
             authorizationHeader: "Bearer test",
-            browserToolsAvailable: false,
+            capabilities: new Set(["orchestration"]),
             tools: { servers: [envLogs], disabledSkills: [], fingerprint: "fp-env" },
           });
           yield* mcpSessions.reportStartup(threadId, claude, "logs", { canDisable: false });

@@ -53,6 +53,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -182,10 +183,31 @@ describe("CodexAdapter assistant message streaming", () => {
   );
 });
 
+const codexMcpSession = (
+  capabilities: ReadonlyArray<string>,
+): McpProviderSession.McpProviderSessionConfig => ({
+  environmentId: EnvironmentId.make("environment-codex-tools"),
+  threadId: ThreadId.make("thread-codex-tools"),
+  providerSessionId: "mcp-session-codex-tools",
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  endpoint: "http://127.0.0.1:43123/mcp",
+  authorizationHeader: "Bearer codex-tools",
+  capabilities: new Set(capabilities),
+});
+
+// Весь T3-текст хода, независимо от того, на какие ключи additionalContext он разбит.
+const codexT3ContextText = (
+  additionalContext: Readonly<Record<string, { readonly value: string }>> | null | undefined,
+) =>
+  Object.entries(additionalContext ?? {})
+    .filter(([key]) => key.startsWith("t3_code_"))
+    .map(([, entry]) => entry.value)
+    .join("\n");
+
 describe("CodexAdapter runtime policy", () => {
   it.effect.each([false, true])(
-    "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
-    (hasT3Mcp) =>
+    "selects native collaboration modes without prompt overrides with T3 MCP=%s",
+    (withT3Mcp) =>
       Effect.gen(function* () {
         for (const interactionMode of ["plan", "default"] as const) {
           for (const reasoningEffort of [undefined, "high"] as const) {
@@ -200,7 +222,7 @@ describe("CodexAdapter runtime policy", () => {
                   ? {}
                   : { options: [{ id: "reasoningEffort", value: reasoningEffort }] }),
               },
-              ...(hasT3Mcp === undefined ? {} : { hasT3Mcp }),
+              ...(withT3Mcp ? { mcpSession: codexMcpSession(["orchestration"]) } : {}),
             });
 
             assert.deepEqual(params.collaborationMode, {
@@ -213,7 +235,7 @@ describe("CodexAdapter runtime policy", () => {
             assert.equal(params.effort, reasoningEffort);
             // Some Responses providers reject `detailed`; `auto` is the most detailed a model supports.
             assert.equal(params.summary, "auto");
-            assert.equal(params.additionalContext !== undefined, hasT3Mcp === true);
+            assert.include(codexT3ContextText(params.additionalContext), "<runtime_info>");
           }
         }
       }),
@@ -278,7 +300,6 @@ describe("CodexAdapter runtime policy", () => {
           codexInput: [{ type: "text", text: "test" }],
           runtimePolicy: { runtimeMode, interactionMode: "default", cwd: "/work/app", workspace },
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          hasT3Mcp: false,
         });
 
       const autoAcceptEdits = yield* build("auto-accept-edits");
@@ -288,8 +309,11 @@ describe("CodexAdapter runtime policy", () => {
       });
       assert.deepEqual((yield* build("approval-required")).sandboxPolicy, { type: "readOnly" });
       assert.deepEqual((yield* build("full-access")).sandboxPolicy, { type: "dangerFullAccess" });
-      // The folder list reaches the model without T3 Code's MCP tools.
-      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), ["t3_code_workspace"]);
+      // The folder list reaches the model without T3 Code's MCP tools (the fork still sends runtime_info).
+      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), [
+        "t3_code_runtime",
+        "t3_code_workspace",
+      ]);
       assert.include(
         autoAcceptEdits.additionalContext?.["t3_code_workspace"]?.value,
         "- api (Git repository): /work/api",
@@ -309,15 +333,16 @@ describe("CodexAdapter runtime policy", () => {
         modelSelection,
         appContext,
       });
-      assert.deepEqual(alone.additionalContext, {
-        "mcp_app_todos_list_todos_item-1": { kind: "untrusted", value: "Filtered to overdue" },
+      assert.deepEqual(alone.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
+        kind: "untrusted",
+        value: "Filtered to overdue",
       });
       const withT3 = yield* CodexAdapter.buildCodexTurnStartParams({
         nativeThreadId: "native-app-context",
         codexInput: [{ type: "text", text: "what's on my list?" }],
         runtimePolicy: policy,
         modelSelection,
-        hasT3Mcp: true,
+        mcpSession: codexMcpSession(["orchestration"]),
         appContext,
       });
       assert.deepEqual(withT3.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
@@ -325,6 +350,43 @@ describe("CodexAdapter runtime policy", () => {
         value: "Filtered to overdue",
       });
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
+    }),
+  );
+
+  it.effect("keeps runtime info but no T3 tool text without the T3 MCP server", () =>
+    Effect.gen(function* () {
+      const params = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "native-runtime-without-t3-mcp",
+        codexInput: [{ type: "text", text: "implement this task" }],
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      });
+
+      const t3Context = codexT3ContextText(params.additionalContext);
+      assert.include(t3Context, "<runtime_info>");
+      assert.notInclude(t3Context, "link_pull_request");
+      assert.notInclude(t3Context, "delegate_task");
+      assert.notInclude(t3Context, "html_render");
+      assert.notInclude(t3Context, "preview_status");
+    }),
+  );
+
+  it.effect("describes visual replies and the browser for an html and preview session", () =>
+    Effect.gen(function* () {
+      const params = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "native-visuals-and-browser",
+        codexInput: [{ type: "text", text: "chart this" }],
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        mcpSession: codexMcpSession(["html", "preview"]),
+      });
+
+      const t3Context = codexT3ContextText(params.additionalContext);
+      assert.include(t3Context, "html_render");
+      assert.include(t3Context, "preview_status");
+      assert.notInclude(t3Context, "delegate_task");
+      assert.notInclude(t3Context, "device_list");
+      assert.notInclude(t3Context, "link_pull_request");
     }),
   );
 });
@@ -1116,7 +1178,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
-          browserToolsAvailable: true,
+          capabilities: new Set(["orchestration", "preview"]),
         });
         return yield* openCodexHarness({
           scenario,
@@ -1762,7 +1824,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         providerInstanceId: ProviderInstanceId.make("codex"),
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer secret-codex-token",
-        browserToolsAvailable: true,
+        capabilities: new Set(["orchestration", "preview"]),
         tools: {
           servers: [
             {
@@ -1780,6 +1842,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             {
               name: "managed",
               transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+            {
+              name: "devtools",
+              transport: {
+                type: "stdio",
+                command: "C:\\Program Files\\nodejs\\npx.cmd",
+                args: ["chrome-devtools-mcp@latest"],
+                env: [],
+              },
             },
             {
               name: "switched",
@@ -1811,7 +1882,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           fingerprint: "a",
         },
       });
-      const { controller } = yield* openCodexHarness({
+      const { controller, harness } = yield* openCodexHarness({
         scenario,
         client: {
           onRequest: (method, _params, _ctrl, fallback) =>
@@ -1820,6 +1891,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   config: {
                     mcp_servers: {
                       envprobe: { command: "python3", env: { FOO: "bar" } },
+                      playwright: {
+                        command: "npx",
+                        args: ["-y", "@playwright/mcp@latest"],
+                        startup_timeout_sec: 60,
+                      },
+                      gateway: {
+                        command: "node",
+                        args: ["./gateway.mjs", "--package", "@playwright/mcp@latest"],
+                      },
+                      wrapped: { command: "npx", args: ["-p", "@playwright/mcp", "gateway"] },
                       shared: { command: "node" },
                       switched: { command: "node" },
                       remote: { url: "https://example.com/mcp" },
@@ -1835,8 +1916,35 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         ?.params as { readonly config?: Record<string, unknown> };
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
-      assert.equal(config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
+      // A gateway that only gets a browser server's package as an argument is another server.
+      for (const name of ["envprobe", "gateway", "wrapped"])
+        assert.equal(config[`mcp_servers.${name}.env.T3CODE_THREAD_ID`], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
+      // Codex finds a server's saved tools by its env, so a browser server's is the same in every
+      // thread. The start limit is what differs, or Codex could share the browser.
+      assert.notProperty(config, "mcp_servers.playwright.env.T3CODE_THREAD_ID");
+      const playwrightLimit = Number(config["mcp_servers.playwright.startup_timeout_sec"]);
+      assert.isTrue(playwrightLimit > 60 && playwrightLimit < 61);
+      const devtools = config["mcp_servers.devtools"] as {
+        readonly env: unknown;
+        readonly startup_timeout_sec: number;
+      };
+      assert.deepEqual(devtools.env, { T3CODE_MCP_SERVER: "1" });
+      assert.isTrue(devtools.startup_timeout_sec > 30 && devtools.startup_timeout_sec < 31);
+      // Threads with the same limit could share a browser. A string hash gave these two the same.
+      for (const id of [
+        "b6b85e5f-d5c3-4f34-94c3-0d77bfc71c33",
+        "9c72d4d3-9975-4615-bcaa-035b864fac69",
+      ])
+        yield* harness.ensureThread({ threadId: ThreadId.make(id) });
+      const limits = controller
+        .requests()
+        .filter((request) => request.method === "thread/start")
+        .map(({ params }) => {
+          const { config } = params as { readonly config: Record<string, unknown> };
+          return config["mcp_servers.playwright.startup_timeout_sec"];
+        });
+      assert.equal(new Set(limits).size, 3);
       assert.deepEqual(config["mcp_servers.shared"], {
         command: "node",
         args: ["shared.js"],
@@ -2518,7 +2626,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           providerInstanceId: ProviderInstanceId.make("codex"),
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
-          browserToolsAvailable: true,
+          capabilities: new Set(["orchestration", "preview"]),
         });
         const { terminal } = yield* thread.turn("work", { modelSelection });
         assert.equal(terminal.status, "completed");
@@ -2798,6 +2906,34 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
         );
       assert.isTrue(notices.some((notice) => notice.includes("Test hook warning")));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("shows a model reroute in the turn's work log", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "model-rerouted",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitNotification("model/rerouted", {
+                threadId,
+                turnId,
+                fromModel: "gpt-5.4",
+                toModel: "gpt-5.4-mini",
+                reason: "highRiskCyberActivity",
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      assert.equal((yield* thread.turn("work")).terminal.status, "completed");
+      const notices = harness.turnItems().filter((item) => item.type === "system_notice");
+      assert.lengthOf(notices, 1);
+      assert.deepInclude(notices[0], {
+        message: "Model switched: gpt-5.4 → gpt-5.4-mini (highRiskCyberActivity)",
+        status: "completed",
+      });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -7068,7 +7204,7 @@ describe("CodexAdapter native goals", () => {
           providerInstanceId: ProviderInstanceId.make("codex"),
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
-          browserToolsAvailable: true,
+          capabilities: new Set(["orchestration", "preview"]),
           hasPendingWake: Deferred.succeed(lookupStarted, undefined).pipe(
             Effect.andThen(Deferred.await(lookupAnswered)),
             Effect.as(true),
@@ -7463,6 +7599,52 @@ describe("CodexAdapter native goals", () => {
         assert.equal(providerGoals(harness).at(-1), "paused");
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "shows the current goal without clearing or replacing it on /goal edit with extra text",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "goal-edit-with-text",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/get") {
+                const p = params as { readonly threadId: string };
+                return Effect.succeed({ goal: codexGoal(p.threadId, "active", 42) });
+              }
+              if (method === "thread/goal/clear") {
+                return Effect.succeed({ cleared: true });
+              }
+              if (method === "thread/goal/set") {
+                const p = params as {
+                  readonly threadId: string;
+                  readonly objective?: string;
+                  readonly status?: string;
+                };
+                return Effect.succeed({
+                  goal: {
+                    ...codexGoal(p.threadId, p.status ?? "active", 0),
+                    objective: p.objective ?? objective,
+                  },
+                });
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("/goal edit Add a regression test");
+        const methods = controller.requests().map((r) => r.method);
+        assert.include(methods, "thread/goal/get");
+        assert.notInclude(methods, "thread/goal/clear");
+        assert.notInclude(methods, "thread/goal/set");
+        assert.notInclude(methods, "turn/start");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.objective,
+          objective,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 

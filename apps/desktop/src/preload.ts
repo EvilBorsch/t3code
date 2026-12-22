@@ -393,6 +393,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getPendingOpenWorkspace: () => ipcRenderer.invoke(IpcChannels.GET_PENDING_OPEN_WORKSPACE_CHANNEL),
   ackOpenWorkspace: () => ipcRenderer.invoke(IpcChannels.ACK_OPEN_WORKSPACE_CHANNEL),
+  onWindowHiddenStateChange: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, hidden: unknown) => {
+      if (typeof hidden === "boolean") listener(hidden);
+    };
+
+    ipcRenderer.on(IpcChannels.WINDOW_HIDDEN_STATE_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.WINDOW_HIDDEN_STATE_CHANNEL, wrappedListener);
+    };
+  },
   getUpdateState: () => ipcRenderer.invoke(IpcChannels.UPDATE_GET_STATE_CHANNEL),
   setUpdateChannel: (channel, minimumVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_SET_CHANNEL_CHANNEL, { channel, minimumVersion }),

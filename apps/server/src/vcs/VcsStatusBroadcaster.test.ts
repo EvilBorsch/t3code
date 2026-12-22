@@ -331,6 +331,9 @@ function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => b
     BackgroundPolicy.BackgroundPolicy.of({
       reportClientActivity: () => Effect.void,
       removeRpcClient: () => Effect.void,
+      retainProviderSession: () => Effect.void,
+      shouldContactProvider: () => Effect.succeed(true),
+      providerDemandChanges: Stream.empty,
       snapshot: Effect.succeed({
         hostPower: {
           source: "unknown",

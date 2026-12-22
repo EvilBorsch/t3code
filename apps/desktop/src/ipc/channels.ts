@@ -28,6 +28,7 @@ export const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state"
 export const OPEN_WORKSPACE_CHANNEL = "desktop:open-workspace";
 export const GET_PENDING_OPEN_WORKSPACE_CHANNEL = "desktop:get-pending-open-workspace";
 export const ACK_OPEN_WORKSPACE_CHANNEL = "desktop:ack-open-workspace";
+export const WINDOW_HIDDEN_STATE_CHANNEL = "desktop:window-hidden-state";
 export const SYNC_HTML_FULLSCREEN_CHANNEL = "desktop:sync-html-fullscreen";
 export const DESKTOP_APP_ACTIVATION_READY_CHANNEL = "desktop:app-activation-ready";
 export const DESKTOP_APP_ACTIVATION_COMPLETE_CHANNEL = "desktop:app-activation-complete";
