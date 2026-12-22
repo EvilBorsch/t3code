@@ -636,7 +636,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape in the empty composer leaves the run going, and only Stop stops it", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
@@ -657,12 +657,12 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeEnabled();
+  await userEvent.click(page.getByRole("button", { name: "Stop generation" }));
 
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
-    ),
-  );
+  const stops = () =>
+    dispatchedCommands().filter(({ type }) => type === "thread.stop" || type === "run.interrupt");
+  await vi.waitFor(() => expect(stops()).toHaveLength(1));
   // The accepted interrupt's events never arrive, so the run stays active, as it does while
   // the provider is still stopping.
   await expect

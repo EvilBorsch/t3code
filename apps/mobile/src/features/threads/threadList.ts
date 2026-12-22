@@ -710,10 +710,9 @@ export function buildThreadListItems(input: {
   });
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
-    // Searching lists every match by rank across shelves, as the palette and
-    // the web sidebar do, then threads listed for their messages in the
-    // server's order. Each row keeps its shelf's look.
-    const { titleMatches, contentMatches } = searchThreadList(
+    // Searching lists every match across shelves, newest first, as the palette and
+    // the web sidebar do. Each row keeps its shelf's look.
+    const { results, contentMatches } = searchThreadList(
       filterSearchableThreads(partition.searchableThreads),
       input.searchQuery,
       input.matchedThreadKeys,
@@ -741,7 +740,6 @@ export function buildThreadListItems(input: {
     const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
     const snoozedThreads = new Set(partition.snoozedThreads);
     const pinnedThreads = new Set(partition.pinnedThreads);
-    const results = [...titleMatches, ...contentMatches];
     return {
       items: results.map((thread, index) => ({
         thread,

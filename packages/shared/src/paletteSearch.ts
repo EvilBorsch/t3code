@@ -2001,6 +2001,8 @@ export interface ThreadSearchSubject {
   }>;
   /** Latest user activity, in epoch ms. */
   readonly activityAt: number | null;
+  /** Дата в строке треда, epoch ms: по ней упорядочены найденные треды. */
+  readonly shownAt?: number;
   readonly opens?: ThreadOpenStats | null;
   /** True for agent/system-created threads the user never opened or wrote in. */
   readonly untouchedAutomated?: boolean;
@@ -2649,9 +2651,14 @@ export function rankMessageMatches<
   subjectOf: (match: T) => ThreadSearchSubject | undefined,
   normalizedQuery: string,
   now: number,
-  options?: { readonly picks?: boolean; readonly withoutTitleMatches?: boolean },
+  options?: {
+    readonly picks?: boolean;
+    readonly withoutTitleMatches?: boolean;
+    /** Сколько лучших находок показать по дате сообщения; см. `listNewestFirst`. */
+    readonly newestFirst?: number;
+  },
 ): T[] {
-  return matches
+  const ranked = matches
     .flatMap((match) => {
       const subject = subjectOf(match);
       if (!subject) return [];
@@ -2684,6 +2691,26 @@ export function rankMessageMatches<
         (right.match.messageCreatedAt ?? "").localeCompare(left.match.messageCreatedAt ?? ""),
     )
     .map(({ match }) => match);
+  return listNewestFirst(
+    ranked,
+    (match) => Date.parse(match.messageCreatedAt ?? "") || 0,
+    options?.newestFirst ?? 0,
+  );
+}
+
+/**
+ * Форк: ранг решает, что попадёт в список, а показываем найденное от новых к старым.
+ * По дате встают первые `limit` элементов, остальные ждут за ними в порядке ранга.
+ */
+export function listNewestFirst<T>(
+  ranked: ReadonlyArray<T>,
+  shownAt: (item: T) => number,
+  limit = ranked.length,
+): T[] {
+  return [
+    ...ranked.slice(0, limit).sort((left, right) => shownAt(right) - shownAt(left)),
+    ...ranked.slice(limit),
+  ];
 }
 
 /** Palette limits shared by web and mobile. */

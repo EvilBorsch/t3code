@@ -554,6 +554,34 @@ source and resolves the latest versions itself when background checks are off.
 reads show the last known version and never touch the network. Tests: `ws.test.ts`,
 `ProviderRegistry.test.ts`, `maintenanceResolver.test.ts`, `AntigravityDriver.test.ts`.
 
+## 27. Escape does not stop a run
+
+**Why.** Upstream (#50351) made Escape stop the running turn whenever the composer is empty or focus is
+outside a text field, so closing a menu with one press too many killed a run. The user asked to remove it.
+
+**What.** `packages/shared/src/keybindings.ts` has no default rule for `thread.stop`; the command stays
+assignable in Settings. Startup also wrote the old default into every saved `keybindings.json`, so
+`LATE_DEFAULT_KEYBINDINGS` in `apps/server/src/keybindings.ts` (`thread.stop:unassign-escape`) turns that
+exact rule into an unassigned one, once. A merge that brings the default back changes nothing for those
+configs, but new installs would get it again. Tests: "unassigns the saved Escape shortcut that stopped
+runs, once" (`keybindings.test.ts`), "Escape in the empty composer leaves the run going, and only Stop stops
+it" (`ChatView.browser.test.tsx`, replaces upstream's "shows Stop as Stopping" test).
+
+## 28. Search lists threads newest first
+
+**Why.** Upstream orders found threads by match quality times use, so dates in the list jump around.
+
+**What.** Rank still decides which threads fit in the list; `listNewestFirst` (`paletteSearch.ts`) then
+orders them by the date their row shows (`ThreadSearchSubject.shownAt`: last message or run), and message
+matches by the message's date (`rankMessageMatches` option `newestFirst`). It covers Cmd+K on web and both
+mobile apps, and the sidebar and mobile list searches, where `searchThreadList` returns one `results` list
+instead of `titleMatches`, so an upstream merge that concatenates the two again fails the type check.
+The open thread stays last in Cmd+K. The server, the `t3_thread_search` tool, and the composer's `@` picker
+keep upstream's rank. Tests: "lists title and message matches together, newest first by the date on the
+row" (`threadSearch.test.ts`), "lists found threads newest first, however well they match"
+(`CommandPalette.logic.test.ts`), "lists title and message matches across shelves by date"
+(`threadList.test.ts`).
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.
@@ -573,7 +601,7 @@ Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this sect
 | Former fork feature                                                                                                | Upstream now                                                                                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Usage-limit **data** path (`providerUsage.ts`, `ProviderUsageMonitor`, registry overlay, `ServerProvider.usage`)   | `ServerProvider.usageLimits`, `ProviderUsageLimitsIngestion`, Limits tab (#9507). Only the UI in §1 is fork code.                                                                                                                    |
-| Thread message search (FTS5 migration, `searchThreads` RPC, palette)                                               | Upstream `searchThreads`, in-thread find (`mod+f`). No fork code remains; the live DB's migration ledger matches upstream.                                                                                                           |
+| Thread message search (FTS5 migration, `searchThreads` RPC, palette)                                               | Upstream `searchThreads`, in-thread find (`mod+f`). Only the order of results is fork code (§28); the live DB's migration ledger matches upstream.                                                                                   |
 | Claude `model_refusal_fallback` handling and its work-log notice                                                   | `ClaudeAdapter` emits a `system_notice` itself. The V1 `ProviderRuntimeIngestion` mapping was deleted with V1.                                                                                                                       |
 | Hard-coded Claude catalog (Opus 5 / xhigh)                                                                         | Remote model manifest (#9084).                                                                                                                                                                                                       |
 | Claude logged-out detection (`unauthenticated` status)                                                             | Upstream's `apiProvider` model; a logged-out Claude reports `ready`. See follow-ups.                                                                                                                                                 |

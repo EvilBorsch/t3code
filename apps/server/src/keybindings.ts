@@ -144,6 +144,16 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  // Форк: Escape слишком легко нажать случайно, поэтому ран он больше не останавливает.
+  {
+    id: "thread.stop:unassign-escape",
+    match: {
+      key: "escape",
+      command: "thread.stop",
+      when: "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))",
+    },
+    replaceWith: { key: "escape", command: "thread.stop", when: "false" },
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {

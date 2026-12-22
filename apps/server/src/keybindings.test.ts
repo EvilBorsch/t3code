@@ -314,6 +314,33 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("unassigns the saved Escape shortcut that stopped runs, once", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const escape = {
+        key: "escape",
+        command: "thread.stop",
+        when: "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))",
+      } as const;
+      const custom = { key: "ctrl+shift+x", command: "thread.stop" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [escape, custom]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const unassigned = { ...escape, when: "false" };
+      const { keybindings: active } = yield* keybindings.loadConfigState;
+      assert.deepEqual(
+        active.filter((rule) => rule.command === "thread.stop"),
+        SharedKeybindings.compileResolvedKeybindingsConfig([unassigned, custom]),
+      );
+
+      // Escape, снова назначенный в настройках, переживает перезапуск.
+      yield* keybindings.upsertKeybindingRule({ ...escape, replace: unassigned });
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepInclude(yield* readKeybindingsConfig(keybindingsConfigPath), escape);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("skips conflicting default keybindings on startup and logs a detailed warning", () => {
     const messages: string[] = [];
     const logger = Logger.make(({ message }) => {

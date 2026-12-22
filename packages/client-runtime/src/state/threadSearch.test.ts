@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProjectId,
+  RunId,
   ThreadId,
   type OrchestrationSearchThreadsResult,
   type OrchestrationV2SearchThreadsInput,
@@ -166,11 +167,33 @@ describe("searchThreadList", () => {
       ids.map((id) => threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) })),
     );
 
-  it("ranks word matches by recent use, then lists message matches once", () => {
-    expect(searchThreadList(threads, "work", contentKeys("thread-1", "thread-2"), now)).toEqual({
-      titleMatches: [threads[0], threads[2], threads[3]],
-      contentMatches: [threads[1]],
-    });
+  it("lists title and message matches together, newest first by the date on the row", () => {
+    // Последнее сообщение старое, но ран закончился недавно, и строка показывает эту дату.
+    const finishedToday = {
+      ...searchThread("thread-5", "Rework of the relay", "2026-08-01T00:00:00.000Z"),
+      latestRun: {
+        runId: RunId.make("run-1"),
+        status: "completed" as const,
+        requestedAt: "2026-08-01T00:00:00.000Z",
+        startedAt: "2026-08-01T00:00:00.000Z",
+        completedAt: "2026-10-22T12:00:00.000Z",
+        assistantMessageId: null,
+      },
+    };
+    const { results, contentMatches } = searchThreadList(
+      [...threads, finishedToday],
+      "work",
+      contentKeys("thread-1", "thread-2"),
+      now,
+    );
+    expect(results.map((thread) => thread.id)).toEqual([
+      "thread-5",
+      "thread-4",
+      "thread-2",
+      "thread-1",
+      "thread-3",
+    ]);
+    expect(contentMatches).toEqual([threads[1]]);
   });
 
   it("matches project titles and environment labels when provided", () => {
@@ -185,14 +208,14 @@ describe("searchThreadList", () => {
       projectTitleOf: () => "t3code",
       environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
     });
-    expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-remote"]);
+    expect(result.results.map((thread) => thread.id)).toEqual(["thread-remote"]);
   });
 
   it("keeps message matches visible when titleLimit trims overflow title matches", () => {
     const result = searchThreadList(threads, "work", contentKeys("thread-4", "thread-2"), now, {
       titleLimit: 1,
     });
-    expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-1"]);
+    expect(result.results.map((thread) => thread.id)).toEqual(["thread-4", "thread-2", "thread-1"]);
     expect(result.contentMatches.map((thread) => thread.id)).toEqual(["thread-4", "thread-2"]);
   });
 });

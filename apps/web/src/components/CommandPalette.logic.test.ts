@@ -224,7 +224,7 @@ describe("buildThreadActionItems", () => {
     ]);
   });
 
-  it("ranks word-start title matches above newer mid-word matches", () => {
+  it("lists found threads newest first, however well they match", () => {
     const items = buildThreadActionItems({
       threads: [
         makeThread({
@@ -258,9 +258,9 @@ describe("buildThreadActionItems", () => {
     });
 
     expect(groups[0]?.items.map((item) => item.value)).toEqual([
+      "thread:environment-local:mid-word",
       "thread:environment-local:word-start",
       "thread:environment-local:branch-word-start",
-      "thread:environment-local:mid-word",
     ]);
   });
 

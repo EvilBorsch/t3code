@@ -1,5 +1,10 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  listNewestFirst,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
@@ -19,6 +24,7 @@ import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
+  resolveThreadActivityTimestampMs,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
@@ -447,8 +453,9 @@ export interface ThreadListSearchOptions<T> {
 
 /**
  * Thread list search results: title, branch, project, environment, and pull
- * request matches ranked as the command palette ranks them, then threads listed
- * only because their messages match, in `contentMatchKeys` order.
+ * request matches together with threads listed only because their messages match
+ * (`contentMatches`), newest first by the date their rows show. Rank only decides
+ * which title matches fit in `titleLimit`.
  */
 export function searchThreadList<
   T extends ThreadSearchShell & {
@@ -462,9 +469,9 @@ export function searchThreadList<
   // oxlint-disable-next-line effecttsgo/global-date -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
   searchOptions?: ThreadListSearchOptions<T>,
-): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
+): { readonly results: T[]; readonly contentMatches: T[] } {
   const normalizedQuery = foldSearchQuery(query);
-  if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
+  if (normalizedQuery.length === 0) return { results: [], contentMatches: [] };
   const rankedTitles = rankSearchItems(threads, (thread, options) =>
     scoreThreadSearch(
       normalizedQuery,
@@ -486,7 +493,6 @@ export function searchThreadList<
       ? rankedTitles
       : rankedTitles.slice(0, searchOptions.titleLimit);
   const listed = new Set(titleMatches);
-  // In the order the server ranked their messages, as the palette lists them.
   const threadByKey = new Map(
     threads.map((thread) => [
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
@@ -497,7 +503,13 @@ export function searchThreadList<
     const thread = threadByKey.get(key);
     return thread && !listed.has(thread) ? [thread] : [];
   });
-  return { titleMatches, contentMatches };
+  return {
+    results: listNewestFirst(
+      [...titleMatches, ...contentMatches],
+      resolveThreadActivityTimestampMs,
+    ),
+    contentMatches,
+  };
 }
 
 /** The thread list's older-settled scope per environment: its scoped projects, or every project. */

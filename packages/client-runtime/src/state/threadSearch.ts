@@ -24,7 +24,7 @@ import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { getThreadSortTimestamp } from "./threadSort.ts";
+import { getThreadSortTimestamp, resolveThreadActivityTimestampMs } from "./threadSort.ts";
 
 /**
  * This client's own thread opens. Recents and palette ranking read them before the server echo
@@ -377,6 +377,7 @@ export type ThreadSearchShell = Pick<
     Pick<
       EnvironmentThreadShell,
       | "projectId"
+      | "latestRun"
       | "settledOverride"
       | "pinnedAt"
       | "pullRequests"
@@ -427,6 +428,7 @@ function buildThreadSearchSubject(
     pullRequests: threadSearchPullRequests(thread),
     ...(thread.issues?.length ? { issues: thread.issues } : {}),
     activityAt,
+    shownAt: resolveThreadActivityTimestampMs(thread),
     opens,
     ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
     ...(thread.settledOverride === "settled" ? { settled: true } : {}),

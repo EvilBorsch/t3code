@@ -687,7 +687,7 @@ function OpenCommandPaletteContent() {
       (match) => subjectByKey.get(keyOf(match)),
       foldSearchQuery(query),
       now,
-      { withoutTitleMatches: true },
+      { withoutTitleMatches: true, newestFirst: PALETTE_MESSAGE_LIMIT },
     ).map(keyOf);
   }, [items, now, query, search.matches]);
 

@@ -4,6 +4,7 @@ import {
   foldSearchQuery,
   isMessagePhraseMatch,
   isWholeNameMatch,
+  listNewestFirst,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
@@ -500,7 +501,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   },
   resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
-  // Callers order these: recents by last use, search results by rank.
+  // Callers order these: recents by last use, search results newest first.
   const visibleThreads = filterSearchableThreads(input.threads);
 
   return visibleThreads.map((thread) => {
@@ -731,7 +732,11 @@ export function filterCommandPaletteGroups(
     // Hints are built only for the rows shown.
     const exactItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
     const items: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
-    for (const { item, match } of entries.toSorted(
+    const ordered =
+      group.value === "threads-search"
+        ? listNewestFirst(entries, ({ item }) => item.threadSearch?.shownAt ?? 0, limit)
+        : entries;
+    for (const { item, match } of ordered.toSorted(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (exactItems.length + items.length >= limit) break;

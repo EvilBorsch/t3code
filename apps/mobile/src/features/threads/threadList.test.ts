@@ -297,16 +297,29 @@ describe("resolveThreadListStatus", () => {
   );
 });
 
-describe("search lists ranked matches", () => {
+describe("search lists matches newest first", () => {
   const matchKey = (id: string) =>
     threadSearchMatchKey({ environmentId, threadId: ThreadId.make(id) });
 
-  it("lists matches by rank across shelves, then threads listed for their messages", () => {
+  it("lists title and message matches across shelves by date", () => {
     const layout = buildThreadListItems({
       threads: [
-        makeThread({ id: ThreadId.make("notes"), title: "Deploy notes" }),
-        makeThread({ id: ThreadId.make("mentioned"), title: "Weekly notes" }),
-        makeThread({ id: ThreadId.make("exact"), title: "Deploy", settledOverride: "settled" }),
+        makeThread({
+          id: ThreadId.make("notes"),
+          title: "Deploy notes",
+          latestUserMessageAt: "2026-05-01T00:00:00.000Z",
+        }),
+        makeThread({
+          id: ThreadId.make("mentioned"),
+          title: "Weekly notes",
+          latestUserMessageAt: "2026-05-02T00:00:00.000Z",
+        }),
+        makeThread({
+          id: ThreadId.make("exact"),
+          title: "Deploy",
+          latestUserMessageAt: "2026-05-03T00:00:00.000Z",
+          settledOverride: "settled",
+        }),
       ],
       environmentId: null,
       searchQuery: "deploy",
@@ -314,11 +327,11 @@ describe("search lists ranked matches", () => {
       settledShelfExpanded: false,
       now: NOW,
     });
-    // The exact title leads even from a collapsed Settled shelf, and keeps its look.
+    // Самый новый идёт первым даже из свёрнутой полки Settled и сохраняет свой вид.
     expect(layout.items.map((item) => [item.thread.id, item.variant])).toEqual([
       ["exact", "slim"],
-      ["notes", "card"],
       ["mentioned", "card"],
+      ["notes", "card"],
     ]);
     expect([...layout.contentOnlyThreadKeys]).toEqual([matchKey("mentioned")]);
   });

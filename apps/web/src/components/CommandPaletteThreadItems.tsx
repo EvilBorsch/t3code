@@ -275,7 +275,7 @@ export function useCommandPaletteThreadItems(input: {
     (match) => itemForMatch(match)?.threadSearch,
     foldSearchQuery(threadSearchQuery),
     now,
-    { withoutTitleMatches: true },
+    { withoutTitleMatches: true, newestFirst: PALETTE_MESSAGE_LIMIT },
   ).flatMap((match) => {
     const item = itemForMatch(match);
     if (!item) return [];

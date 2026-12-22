@@ -3,6 +3,7 @@ import {
   foldSearchQuery,
   isMessagePhraseMatch,
   isWholeNameMatch,
+  listNewestFirst,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   rankSearchGroups,
@@ -83,7 +84,11 @@ export function filterCommandPaletteItems(
           ? PALETTE_SECONDARY_LIMIT
           : entries.length;
     let remaining = limit;
-    for (const { item, match } of [...entries].sort(
+    const ordered =
+      group === "thread"
+        ? listNewestFirst(entries, ({ item }) => item.threadSearch?.shownAt ?? 0, limit)
+        : [...entries];
+    for (const { item, match } of ordered.sort(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (remaining === 0) break;
