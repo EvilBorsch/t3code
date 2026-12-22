@@ -92,8 +92,13 @@ async function main(): Promise<void> {
       notes: { type: "string" },
       "dry-run": { type: "boolean", default: false },
       "skip-build": { type: "boolean", default: false },
+      "skip-checks": { type: "boolean", default: false },
     },
   });
+
+  if (!values["skip-checks"]) {
+    runInherited(process.execPath, [NodePath.join(REPO_ROOT, "scripts", "fork-check.ts")]);
+  }
 
   const headSha = runCapture("git", ["rev-parse", "HEAD"]);
   const shortSha = headSha.slice(0, 10);

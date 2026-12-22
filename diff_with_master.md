@@ -8,7 +8,7 @@
 > This file describes the **current** delta only. Features upstream has since absorbed, or that
 > its rewrites made obsolete, are listed once under _Absorbed or obsolete_ so nobody re-adds them.
 
-**Sync status 2026-12-21:** merged `upstream/main` at `c107b68a91` (+3,782 commits: `/fork` from last reply, `:` local skill expansion in composer, sidebar environment filtering, thread group icons/colors/tints, `Ctrl+Tab` recent-thread switching, `Ctrl+Shift+,/.` reasoning effort shortcuts, interactive Home Screen widgets on mobile, Cohere Transcribe 2 local dictation & M4A voice messages, screen-sharing secret masking & inline pasted API key protection, GitHub PR artifacts view, automatic CLI updates opt-in per environment, per-account quota & reset times, open-thread-at-last-message, agent-arranged sidebar rows, MCP tools on mobile, terminal-opened URLs in thread browser, PR stack merge). Previous sync 2026-12-11 at `726c83dd12` (+519 commits: zero-token scheduled-task gate scripts, redesigned voice composer/settings, launched-thread caller wake, Linked environments out of Labs, Tab-complete default on in Settings → Threads, Antigravity transport/restart recovery & swarm watchdog fixes, Windows child-process cleanup, SQLite WAL & diff worker perf; `shellAbiHash` unchanged at `417655e4d9c16b2f`). Previous sync 2026-12-10 at `cfd39ab7a6` (desktop `0.1.15`, pnpm 12.26 / vite-plus 1.9, Effect 4.2, `apps/mobile-nitro`, thread pop-out windows, subagents panel, Settings → Tools MCP gateway/manager, Read-Aloud speech, upstream standalone PATH `agy update` & `oauth-personal` Keychain limits; `boringSidebarEnabled` returned to upstream default `false`, `autoResumeLimitedThreads` defaulted to `true`), 2026-12-02 at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP), 2026-11-29 at `df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
+**Sync status 2026-12-22:** merged `upstream/main` at `146d4b690b` (+343 commits, mostly fixes and performance; Claude Opus 5.6 and Sonnet 5.6, Electron 44.13.3, state migration 177; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-21 at `c107b68a91` (+3,782 commits: `/fork` from last reply, `:` local skill expansion in composer, sidebar environment filtering, thread group icons/colors/tints, `Ctrl+Tab` recent-thread switching, `Ctrl+Shift+,/.` reasoning effort shortcuts, interactive Home Screen widgets on mobile, Cohere Transcribe 2 local dictation & M4A voice messages, screen-sharing secret masking & inline pasted API key protection, GitHub PR artifacts view, automatic CLI updates opt-in per environment, per-account quota & reset times, open-thread-at-last-message, agent-arranged sidebar rows, MCP tools on mobile, terminal-opened URLs in thread browser, PR stack merge). Previous sync 2026-12-11 at `726c83dd12` (+519 commits: zero-token scheduled-task gate scripts, redesigned voice composer/settings, launched-thread caller wake, Linked environments out of Labs, Tab-complete default on in Settings → Threads, Antigravity transport/restart recovery & swarm watchdog fixes, Windows child-process cleanup, SQLite WAL & diff worker perf; `shellAbiHash` unchanged at `417655e4d9c16b2f`). Previous sync 2026-12-10 at `cfd39ab7a6` (desktop `0.1.15`, pnpm 12.26 / vite-plus 1.9, Effect 4.2, `apps/mobile-nitro`, thread pop-out windows, subagents panel, Settings → Tools MCP gateway/manager, Read-Aloud speech, upstream standalone PATH `agy update` & `oauth-personal` Keychain limits; `boringSidebarEnabled` returned to upstream default `false`, `autoResumeLimitedThreads` defaulted to `true`), 2026-12-02 at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP), 2026-11-29 at `df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
 defaults: CI detection,`DO_NOT_TRACK`; the fork's opt-in is re-applied, see §19), and
 2026-11-23 at `d1a6c35f73`(desktop`0.1.11`, migrations 103–110, Node `26.13.1`per`engines`). Upstream ships UI i18n (General Translation v12): fork UI strings go
 through ``gt`…` `` / `<T>` / ``msg`…` `` with keys in every locale catalog (`apps/web/src/i18n/translations`,
@@ -27,6 +27,18 @@ git diff --stat upstream/main...HEAD
 
 **Upstream merge & OTA release routine:** on `main`, fetch the fork remote and upstream, fast-forward to fork `main` if it
 is ahead, merge upstream `main` (`git merge upstream/main` on Windows where `origin` = fork and `upstream` = pingdotgg; `git merge origin/main` on macOS where `fork` = fork and `origin` = pingdotgg), resolve conflicts, verify, and **push to `EvilBorsch/t3code` `main`**.
+"Verify" means `pnpm run test:fork` (`scripts/fork-check.ts`), run after committing the merge:
+
+1. **Lost fork tests fail it.** Upstream renames test files (#55591 renamed every `…AdapterV2`), and a merge then drops the
+   fork's cases without a conflict: 15 disappeared that way on 2026-12-21, and nobody saw what they guarded. Port each reported test to
+   the new file. If the feature is gone on purpose, name the test under _Retired fork tests_ below.
+2. **Dropped fork code is listed.** For each file, confirm that upstream replaced those lines on purpose.
+3. **`check:changed` over the whole fork delta**: types, lint, i18n, knip, and every test beside a file the fork changes. That runs
+   upstream's tests too, which catches a merge that brings back code upstream deleted.
+
+`publish-hot-bundle.ts` runs the same check and publishes nothing when it fails (a repeat on the same files is instant). `--skip-checks` is
+only for a dev box whose failures are all listed under _Follow-ups_ as failing there without the fork.
+
 For ordinary JS/TS changes (and upstream merges without GitHub runners), publish a cross-platform hot-bundle OTA release locally with `node scripts/publish-hot-bundle.ts` (~40s, no GitHub runners — uploads `t3-hot-bundle-<version>.tar.gz` + `t3-hot-bundle.json` as `--latest`, emitting `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH = "417655e4d9c16b2f"` so even pre-`v0.1.10018` installed shells accept the OTA). Installed apps on every platform and packaging layout (Windows `.exe`/`.zip`, macOS signed/unsigned `.app`, Linux `.deb`/`.AppImage`/extracted AppImage/unpacked `.tar.gz`, even without `app-update.yml`) check `t3-hot-bundle.json` first via `Electron.net.fetch` (respecting system/VPN proxy), always offer and activate newer fork hot-bundles for the running shell's `currentShellAbiHash` (relying on `boot.cjs`'s 2-attempt crash rollback if a bundle fails to start), never wipe the hot-bundle offer or fall through to `electron-updater`'s `"Please check update first"` on transient check errors, and update over the air via **"Update T3 from fork"** without needing GitHub runners. Treat every section below as fork-owned when resolving conflicts:
 never take upstream's side of those files wholesale, and check §19 (telemetry) after every merge. Upstream's lint now rejects off-scale
 Tailwind values and restyled `components/ui` exports (`shadcn/no-arbitrary-values`,
@@ -206,11 +218,11 @@ attachments. Upstream's own `addDroppedFolders` handles folders. Wired in `ChatC
 
 ## 10. Codex model reroute notice in the work log
 
-`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` — the `model/rerouted` handler
+`apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts` — the `model/rerouted` handler
 still updates the subagent model selection (upstream), then attaches a completed
 `system_notice` turn item to the active turn: _"Model switched: gpt-x → gpt-y
 (highRiskCyberActivity)"_. No active turn (child or finished turn) → nothing is shown. Test:
-"shows a model reroute in the turn's work log" in `CodexAdapterV2.test.ts`. Claude's
+"shows a model reroute in the turn's work log" in `CodexAdapter.test.ts`. Claude's
 `model_refusal_fallback` notice is upstream's. Known gap: Claude `retracted_message_uuids` are
 not processed, so a refused partial answer can stay visible.
 
@@ -246,10 +258,12 @@ identity that survives rebuilds.
 Upstream probes every enabled provider at server start, every few minutes while any client is in
 the foreground (every client always sends the generic `provider-status` scope), and from several
 watchers. The fork's former chat-open refresh (all providers with `refreshModels`) is gone.
+Client side: `makeBackgroundActivity` reports no `provider-status` scope until a screen retains one
+(`packages/client-runtime/src/rpc/backgroundActivity.test.ts`, a fork file: upstream deleted its own).
 
 **Rule.** The server contacts a provider instance only when:
 
-1. a provider session for it is live (`ProviderSessionManagerV2` retains it on the session scope;
+1. a provider session for it is live (`ProviderSessionManager` retains it on the session scope;
    server-started turns — restart recovery, usage-limit resume, idle compaction, scheduled tasks —
    count as use);
 2. a foreground client shows it: the Providers page (web Settings → Providers, mobile environment
@@ -328,12 +342,13 @@ upstream's.
   bullet needs browser. With every group on the text equals upstream's.
   `t3OrchestrationSections(tools)` feeds Codex's numbered entries. `runtimeInstructions.ts` (PR
   block only with PR tools), `handoffBudget.ts`. Every adapter passes `T3AgentTools` instead of
-  a `hasT3Mcp` boolean: `ClaudeAdapterV2` (upstream's `t3_background_wait` text only with thread
-  tools), `CodexAdapterV2` via `buildCodexAdditionalContext` (upstream dropped
+  a `hasT3Mcp` boolean: `ClaudeAdapter` (upstream's `t3_background_wait` text only with thread
+  tools), `CodexAdapter` via `buildCodexAdditionalContext` (upstream dropped
   `developer_instructions`), `provider-acp`, `provider-cursor`, `provider-opencode` (v1, v2),
   `provider-muse`, `provider-pi` (`T3_PI_SYSTEM_PROMPT`, built in `mcpInjection.ts` with the PR block
-  only with PR tools; upstream #31727 hard-codes it in the extension). Antigravity carries the PR block in its
-  session system prompt (upstream), so `AcpAdapterV2RuntimeInput.t3Tools` gates that append too.
+  only with PR tools; upstream #31727 hard-codes a fallback in the extension, which a merge must not
+  bring back: without T3 tools Pi gets no T3 text). Antigravity carries the PR block in its
+  session system prompt (upstream), so `AcpAdapterRuntimeInput.t3Tools` gates that append too.
   `evals/mcp-tool-use/run.ts` and
   `AgentContextBudget.test.ts` measure with every group on. Expect small, mechanical merge
   conflicts at those call sites.
@@ -356,13 +371,13 @@ Upstream's Compact chip (#16631, #17127, #17945) appears when a large Claude thr
 looks expired, using the TTL of the latest response's cache write. Claude Code writes the
 conversation prefix with 1h entries but sometimes only a short tail with 5m, so a turn ending on such
 a write reported 5 minutes and the chip appeared after 5 minutes idle while the prefix stayed cached.
-`ClaudeAdapterV2.ts` remembers per native thread which model wrote 1h (until the next
+`ClaudeAdapter.ts` remembers per native thread which model wrote 1h (until the next
 `compact_boundary`; a model switch forgets it, since each model has its own cache) and keeps
 reporting 1h; sessions that only write 5m (API key, Bedrock, Vertex) keep 5 minutes. The memory is
 not persisted across server restarts. The TTL also dates `promptCacheExpiresAt`, which upstream's
 idle compaction (`IdleCompaction.ts`, "Before the cache expires" beta) schedules from; without
 the fix that mode would compact ~3 minutes after a 5m tail write. Tests in
-`ClaudeAdapterV2.test.ts` ("prompt cache TTL" scenarios, "dates the idle compaction deadline an
+`ClaudeAdapter.test.ts` ("prompt cache TTL" scenarios, "dates the idle compaction deadline an
 hour after a five-minute tail write").
 
 ## 17. OpenCode V2 full access reaches outside the workspace
@@ -371,9 +386,7 @@ V2's full-access rules (`sessionRules` in `packages/provider-opencode/src/server
 sent only `*`, but the default `build`/`plan` agents carry OpenCode's `external_directory → ask`
 rule and `*` did not override it, so full-access sessions prompted for every path outside the
 project. The fork sends `*` and then an explicit `external_directory → allow`. (V1 is upstream's
-now, see _Absorbed_.) Tests: `Adapters/OpenCode2AdapterV2.test.ts`,
-`OpenCode2OrchestratorV2.integration.test.ts`, and the recorded fixtures `opencode2_fork` and
-`opencode2_switch`.
+now, see _Absorbed_.) Tests: `Adapters/OpenCode2Adapter.test.ts`.
 
 ## 18. Compact chip compacts only on click
 
@@ -457,12 +470,12 @@ for `httpStatus >= 500 || status === "UNAVAILABLE"`. `packages/provider-acp/src/
 supports multi-attempt `resumeRetry` with exponential backoff (respecting `failure.resetAt` when
 present), reports `{ attempt, maxAttempts, retryDelayMs }` via `Provider retry` items, and cancels
 the pending retry sleep immediately on `interruptTurn` (Stop) or a manual steer. Tests in
-`AntigravityTurnOutcome.test.ts` and `AcpAdapterV2.test.ts` ("retries resumable 5xx failures with
+`AntigravityTurnOutcome.test.ts` and `AcpAdapter.test.ts` ("retries resumable 5xx failures with
 backoff, recovers, exhausts, and cancels on interrupt").
 
 ## 22. System `agy` gets one-click updates
 
-**Why.** The user runs the system `agy` (`%LOCALAPPDATA%gyin`, found via `PATH`) because agfix
+**Why.** The user runs the system `agy` (`%LOCALAPPDATA%\agy\bin`, found via `PATH`) because agfix
 patches only that binary and its watchdog re-patches it after updates. Upstream offers updates only for
 T3's managed runtime, so an outdated PATH `agy` silently lost features (usage limits need 1.5.22+).
 
@@ -472,14 +485,14 @@ manifest check and exposes a native `update` action (`<agy> update`, lock `antig
 explicitly stripping `AGY_CLI_DISABLE_AUTO_UPDATE`). The advisory compares the last-handshake
 version with the manifest release, so the generic settings badge, update button and launch
 notification apply; when `enableProviderUpdateChecks` is off, `versionAdvisory` still keeps
-`canUpdate: true` and `updateCommand` (matching Claude/Codex/OpenCode), and
+`canUpdate: true` and `updateCommand` (matching Claude/Codex/OpenCode) and shows the last known
+release (§26), and
 `ProviderUpdateLaunchNotification.logic.ts` keeps one-click updates clickable when
 `compatibilityAdvisory` reports an outdated/unsupported version. `afterUpdate` reads
 `<agy> --version` once (the probe never spawns agy) so post-update verification sees the new
-version. Never switch a PATH user to the managed runtime: agfix would not patch it. On macOS,
-`antigravityUsageLimits.ts` also falls back to reading `agy usage --json` with the user's real
-`HOME` when `antigravity-oauth-token` is absent but `cache/acp-auth-state.json` records an OAuth
-sign-in (since macOS `agy` authenticates via Keychain even under `SSH_CONNECTION`), and
+version. Never switch a PATH user to the managed runtime: agfix would not patch it. The macOS
+Keychain fallback for usage limits is gone: upstream now stores the token in a file, so an account
+signed in before the 2026-12-21 merge must sign in once in **Settings → Providers**.
 `AntigravityProvider.ts` resets the 5-minute usage throttle on explicit `refreshUsage`, bypasses the
 throttle whenever limits are missing, `probeFailed`, or contain an expired window, clears the
 throttle timestamp on `probeFailed`, and handles `snapshot.refreshUsage` even when `usageLimits` is
@@ -527,6 +540,26 @@ Tests in `antigravityAuthSupport.test.ts`.
 - `apps/server/src/provider/Drivers/AntigravitySkills.ts`: discovers plugin skills from `profile/config/plugins.json`, `~/.gemini/config/plugins.json`, and `plugins/` directories, deduplicating by canonical directory and plugin name.
 - `apps/server/src/mcp/AgentPlugins.ts` (+ `AgentPlugins.test.ts`), `packages/contracts/src/agentTools.ts`, `packages/contracts/src/rpc.ts`, `apps/server/src/ws.ts`, `packages/client-runtime/src/state/server.ts`, `apps/web/src/components/settings/ToolsSettingsPanel.tsx`: lists plugins across Antigravity, Claude Code, Codex, and OpenCode with zero duplication and exposes `tools.agentPlugins` / `tools.setAgentPluginEnabled` + a **Harness plugins** toggle section in **Settings → Tools** (writing back to each harness's real config: `~/.gemini/config/config.json` + isolated Antigravity profiles, `~/.claude/settings.json`, `~/.codex/config.toml`, and `~/.config/opencode/opencode.json` + `.t3-disabled-plugins.json`).
 
+## 26. An explicit provider check reaches every provider
+
+**Why.** "Refresh provider status" on the Providers page failed as a whole when one instance could not
+refresh its models (a signed-out Antigravity was enough), so no provider showed an update. With
+`enableProviderUpdateChecks` off, the user's setting, even an explicit check found no new versions.
+
+**What.** `ws.ts` (`serverRefreshProviders`): a check of all providers logs one instance's
+`refreshModels` failure and goes on; a check of a single instance still reports its reason.
+`ProviderRegistry.ts` (`invalidateModelCaches`, explicit checks only) always refreshes the version
+source and resolves the latest versions itself when background checks are off.
+`maintenanceResolver.ts` (`lastKnownProviderVersion`): with background checks off, automatic status
+reads show the last known version and never touch the network. Tests: `ws.test.ts`,
+`ProviderRegistry.test.ts`, `maintenanceResolver.test.ts`, `AntigravityDriver.test.ts`.
+
+## Retired fork tests
+
+Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.
+
+- "falls back to electron-updater when shell ABI mismatches": the OTA now activates on any shell ABI.
+
 ## Non-product files in the delta
 
 - `README.md` — fork section.
@@ -541,7 +574,7 @@ Tests in `antigravityAuthSupport.test.ts`.
 | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Usage-limit **data** path (`providerUsage.ts`, `ProviderUsageMonitor`, registry overlay, `ServerProvider.usage`)   | `ServerProvider.usageLimits`, `ProviderUsageLimitsIngestion`, Limits tab (#9507). Only the UI in §1 is fork code.                                                                                                                    |
 | Thread message search (FTS5 migration, `searchThreads` RPC, palette)                                               | Upstream `searchThreads`, in-thread find (`mod+f`). No fork code remains; the live DB's migration ledger matches upstream.                                                                                                           |
-| Claude `model_refusal_fallback` handling and its work-log notice                                                   | `ClaudeAdapterV2` emits a `system_notice` itself. The V1 `ProviderRuntimeIngestion` mapping was deleted with V1.                                                                                                                     |
+| Claude `model_refusal_fallback` handling and its work-log notice                                                   | `ClaudeAdapter` emits a `system_notice` itself. The V1 `ProviderRuntimeIngestion` mapping was deleted with V1.                                                                                                                       |
 | Hard-coded Claude catalog (Opus 5 / xhigh)                                                                         | Remote model manifest (#9084).                                                                                                                                                                                                       |
 | Claude logged-out detection (`unauthenticated` status)                                                             | Upstream's `apiProvider` model; a logged-out Claude reports `ready`. See follow-ups.                                                                                                                                                 |
 | `ProviderStatusBanner` preferring the server message                                                               | Upstream does the same.                                                                                                                                                                                                              |
@@ -578,45 +611,9 @@ untouched `state.sqlite` and misses everything done since.
 ## How to validate
 
 ```bash
-# web (LANG=en_US.UTF-8: some upstream sidebar tests assert English weekday names)
-cd apps/web && vp test run \
-  src/components/chat/ProviderUsageMeter.logic.test.ts \
-  src/components/chat/MessagesTimeline.logic.test.ts \
-  src/components/chat/composerFileDrop.test.ts \
-  src/components/ChatView.logic.test.ts \
-  src/components/Sidebar.logic.test.ts \
-  src/lib/openWorkspaceIntent.test.ts src/lib/runtime.test.ts \
-  src/lib/syntaxHighlighting.engine.test.ts --project unit
-cd apps/web && vp test run src/lib/backgroundActivityReporter.test.ts \
-  src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx \
-  src/components/ChatView.signedOutSend.browser.test.tsx \
-  src/components/CommandPalette.browser.test.tsx \
-  src/components/ChatView.handoffCompaction.browser.test.tsx  # needs Playwright chromium
-cd apps/web && vp run typecheck
-vp run i18n:check && vp lint <fork files>  # i18n:check spawns node_modules/.bin/gt: POSIX only
-
-# server
-cd apps/server && vp test run \
-  src/terminal/NodePtyAdapter.test.ts src/terminal/Manager.test.ts \
-  src/cli/desktopLaunch.test.ts src/cli/app.test.ts \
-  src/telemetry/AnalyticsService.test.ts src/provider/AgentContextBudget.test.ts \
-  src/orchestration-v2/Adapters/CodexAdapterV2.test.ts \
-  src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts \
-  src/orchestration-v2/Adapters/OpenCode2AdapterV2.test.ts \
-  src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts \
-  src/orchestration-v2/ProviderSessionManager.test.ts src/mcp/McpHttpServer.test.ts
-cd apps/server && vp test run src/orchestration-v2/testkit  # *ReplayFixtures.integration (one per provider)
-cd packages/provider-core && vp test run src/server
-
-# shared / desktop / mobile / scripts
-cd packages/shared && vp test run src/desktopOpenArgs.test.ts src/otelEnvironment.test.ts
-cd apps/desktop && vp test run src/app/DesktopEnvironment.test.ts src/app/DesktopUserData.test.ts \
-  src/ipc/methods/window.test.ts
-cd apps/mobile && vp test run --config ../../vite.config.ts --dir . src/connection/background-activity.test.ts \
-  src/features/usage/usageLimitsRefresh.test.ts
-cd apps/server && vp test run src/background/BackgroundPolicy.test.ts src/provider/ProviderRegistry.test.ts
-cd packages/provider-core && vp test run src/server/managedProvider.test.ts src/server/providerAuthFlow.test.ts
-vp test run scripts/sign-macos-local.test.ts
+# merge losses, then types, lint, i18n, knip and the tests of the whole fork delta;
+# some upstream sidebar tests assert English weekday names
+LANG=en_US.UTF-8 pnpm run test:fork
 
 # manual
 cd /some/project && t3 .      # installed app focuses, project appears, new draft opens
