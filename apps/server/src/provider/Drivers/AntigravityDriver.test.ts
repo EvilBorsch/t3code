@@ -402,6 +402,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     signedOut,
     controls,
     installState,
+    manifestVersion,
     updateChecked,
     updateCheckInvalidations: () => updateCheckInvalidations,
     acquisitions,
@@ -425,9 +426,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
           shouldContactProvider: () => Effect.succeed(true),
         });
       }),
-    ).pipe(
-      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
-    ),
+    ).pipe(Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()))),
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
@@ -466,26 +465,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           enableProviderUpdateChecks: false,
         });
         const h = yield* makeHarness({
-          pathRuntime: true,
-          installState: { ...noManagedRuntime, version: "1.5.25" },
           environment: [
             { name: "HOME", value: fakeHome },
             { name: "AGY_CLI_DISABLE_AUTO_UPDATE", value: "true" },
           ],
-          statusCache: (instanceId) =>
-            ({
-              instanceId,
-              driver: ProviderDriverKind.make("antigravity"),
-              status: "ready",
-              enabled: true,
-              installed: true,
-              auth: { status: "authenticated", type: "oauth-personal" },
-              checkedAt: "2026-12-06T00:00:00.000Z",
-              version: "1.5.20",
-              models: [],
-              slashCommands: [],
-              skills: [],
-            }) satisfies ServerProvider,
         }).pipe(
           Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
@@ -519,6 +502,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           latestVersion: null,
           canUpdate: true,
           updateCommand: "agy update",
+        });
+
+        // Явная проверка нашла релиз: он виден и при выключенных фоновых проверках.
+        yield* SubscriptionRef.set(h.manifestVersion, "1.5.25");
+        expect((yield* h.instance.snapshot.refresh).versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "1.5.25",
         });
       }),
   );

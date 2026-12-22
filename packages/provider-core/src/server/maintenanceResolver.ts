@@ -1650,6 +1650,19 @@ export function latestProviderVersionCacheKeys(
   );
 }
 
+// Prefer installer history over stale npm history so an older npm fallback entry cannot mask a
+// newer known installer version.
+const lastKnownProviderVersion = Effect.fn("lastKnownProviderVersion")(function* (
+  capabilities: ProviderMaintenanceCapabilities,
+) {
+  const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+  const installerKey = installerLatestVersionKey(capabilities);
+  const installable = installerKey ? yield* latestVersions.lastKnown(installerKey) : null;
+  if (installable !== null || capabilities.latestVersion !== undefined || !capabilities.packageName)
+    return installable;
+  return yield* latestVersions.lastKnown(capabilities.packageName);
+});
+
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
   options?: { readonly fallbackToStale?: boolean },
@@ -1679,16 +1692,9 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
 
   const npmLatest = yield* latestVersions.cached(packageName, fetchNpmLatestVersion(packageName));
   if (npmLatest !== null) return npmLatest;
-  // When both live lookups fail, prefer installer history over stale npm history so an older
-  // npm fallback entry cannot mask a newer known installer version.
-  if (options?.fallbackToStale === true) {
-    if (installerKey) {
-      const staleInstallable = yield* latestVersions.lastKnown(installerKey);
-      if (staleInstallable !== null) return staleInstallable;
-    }
-    return yield* latestVersions.lastKnown(packageName);
-  }
-  return null;
+  return options?.fallbackToStale === true
+    ? yield* lastKnownProviderVersion(maintenanceCapabilities)
+    : null;
 });
 
 export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProviderVersion")(
@@ -1722,11 +1728,17 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
     snapshot.installed &&
     Boolean(currentVersion);
   if (!shouldResolveLatestVersion) {
+    // При выключенных проверках показываем лишь то, что нашла явная проверка пользователя.
+    const latestVersion =
+      options?.enableProviderUpdateChecks === false && snapshot.enabled && snapshot.installed
+        ? yield* lastKnownProviderVersion(capabilities)
+        : null;
     return {
       ...snapshot,
       versionAdvisory: createProviderVersionAdvisory({
         driver: snapshot.driver,
         currentVersion,
+        latestVersion,
         checkedAt: snapshot.checkedAt,
         maintenanceCapabilities: capabilities,
       }),

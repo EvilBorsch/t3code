@@ -2567,13 +2567,20 @@ export const layerServerConfigWsRpc = (options: {
                 )
                   continue;
                 yield* instance.refreshModels().pipe(
-                  Effect.mapError(
-                    (error) =>
-                      new ProviderSetupError({
-                        instanceId: instance.instanceId,
-                        operation: "refresh-models",
-                        detail: error.detail,
-                      }),
+                  Effect.catch((error) =>
+                    // Один провайдер без входа не должен срывать проверку остальных.
+                    input.instanceId === undefined
+                      ? Effect.logWarning("Provider model refresh failed.", {
+                          instanceId: instance.instanceId,
+                          detail: error.detail,
+                        })
+                      : Effect.fail(
+                          new ProviderSetupError({
+                            instanceId: instance.instanceId,
+                            operation: "refresh-models",
+                            detail: error.detail,
+                          }),
+                        ),
                   ),
                 );
                 providers = yield* providerRegistry.refreshInstance(instance.instanceId);

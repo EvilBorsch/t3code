@@ -7,6 +7,7 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -84,6 +85,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -2233,6 +2235,95 @@ it.effect("access changes made while the snapshot loads reach the client after i
       payload: { pairingLinks: [], clientSessions: [], connectDevices: [] },
     });
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect("a provider that cannot refresh its models does not fail checking the others", () =>
+  Effect.gen(function* () {
+    const signedOutId = ProviderInstanceId.make("antigravity");
+    const outdatedId = ProviderInstanceId.make("claudeAgent");
+    const providers = [
+      makeTestServerProvider({
+        instanceId: signedOutId,
+        driver: ProviderDriverKind.make("antigravity"),
+      }),
+      makeTestServerProvider({
+        instanceId: outdatedId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+      }),
+    ];
+    const refreshedModels = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+    const instances = [
+      makeTestProviderInstance({
+        instanceId: signedOutId,
+        driverKind: ProviderDriverKind.make("antigravity"),
+        refreshModels: () =>
+          Effect.fail(
+            new ProviderDriverError({
+              driver: ProviderDriverKind.make("antigravity"),
+              instanceId: signedOutId,
+              detail: "Sign in to Antigravity in provider settings before refreshing models.",
+            }),
+          ),
+      }),
+      makeTestProviderInstance({
+        instanceId: outdatedId,
+        driverKind: ProviderDriverKind.make("claudeAgent"),
+        refreshModels: () => Ref.update(refreshedModels, (ids) => [...ids, outdatedId]),
+      }),
+    ];
+    const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
+    const server = yield* RpcServer.makeNoSerialization(
+      RpcGroup.make(WsSubscribeServerConfigRpc, WsServerRefreshProvidersRpc),
+      {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: (response) =>
+          response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
+      },
+    ).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("refresh-test").pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerServerConfigRpcServices("refresh-test"),
+              overrideService(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed(providers),
+                refresh: () => Effect.succeed(providers),
+                refreshInstance: () => Effect.succeed(providers),
+              }),
+              overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                listInstances: Effect.succeed(instances),
+              }),
+              Layer.succeed(
+                UsageLimitSources.UsageLimitSources,
+                UsageLimitSources.UsageLimitSources.of({
+                  current: Effect.succeed([]),
+                  streamChanges: Stream.make([]),
+                  refresh: Effect.void,
+                  consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    const refresh = (id: string, payload: { readonly instanceId?: ProviderInstanceId }) =>
+      server
+        .write(0, {
+          _tag: "Request",
+          id: RpcMessage.RequestId(id),
+          tag: WS_METHODS.serverRefreshProviders,
+          payload: { refreshModels: true, ...payload },
+          headers: Headers.empty,
+        })
+        .pipe(Effect.andThen(Queue.take(exits)));
+
+    assert.deepEqual(yield* refresh("all", {}), Exit.succeed({ providers }));
+    assert.deepEqual(yield* Ref.get(refreshedModels), [outdatedId]);
+
+    // Точечная проверка по-прежнему объясняет, почему провайдер не ответил.
+    assert.isTrue(Exit.isFailure(yield* refresh("one", { instanceId: signedOutId })));
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 

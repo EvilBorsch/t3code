@@ -2202,17 +2202,17 @@ it.layer(
           assert.strictEqual(yield* readCachedVersion("codex_first-package"), "1.0.0");
           yield* first.takeMaintenanceReads;
 
-          // With update checks off, an explicit refresh still drops caches but fetches nothing.
+          // Настройка глушит только фоновые проверки: явное обновление само узнаёт версию.
           yield* settings.updateSettings({ enableProviderUpdateChecks: false });
           yield* registry.invalidateModelCaches({ instanceId: first.instance.instanceId });
-          assert.strictEqual(yield* Ref.get(installerRefreshes), 0);
+          assert.strictEqual(yield* Ref.get(installerRefreshes), 1);
           yield* settings.updateSettings({ enableProviderUpdateChecks: true });
           // The instance refresh that follows resolves installer metadata fresh itself.
           assert.deepStrictEqual(yield* first.takeMaintenanceReads, [false]);
           assert.strictEqual(yield* Ref.get(forceRefreshCalls), 1);
           assert.strictEqual(yield* Ref.get(first.invalidations), 1);
           assert.strictEqual(yield* Ref.get(second.invalidations), 0);
-          assert.strictEqual(yield* readCachedVersion("codex_first-package"), "2.0.0");
+          assert.strictEqual(yield* readCachedVersion("codex_first-package"), "0.0.0");
           assert.strictEqual(yield* readCachedVersion("codex_second-package"), "1.0.0");
 
           yield* registry.invalidateModelCaches({});
@@ -3466,6 +3466,7 @@ it.layer(
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
+            Layer.provide(layerBackgroundPolicyAlwaysRun),
             Layer.provide(layerUnusedMutator),
             Layer.provideMerge(layerInstanceRegistry),
             Layer.provideMerge(

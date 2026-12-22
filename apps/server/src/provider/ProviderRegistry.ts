@@ -29,6 +29,7 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
+import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -59,6 +60,7 @@ import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
   latestProviderVersionCacheKeys,
+  resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
@@ -572,6 +574,7 @@ export const layer = Layer.effect(
     const isInUse = (instance: ProviderInstance) =>
       backgroundPolicy.shouldContactProvider(instance.instanceId);
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+    const httpClient = yield* HttpClient.HttpClient;
     const updateChecksEnabled = (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
@@ -1666,31 +1669,42 @@ export const layer = Layer.effect(
           }),
         { concurrency: "unbounded" },
       );
-      if (yield* updateChecksEnabled) {
-        // The version cache shares a key's run in flight, so instances on one installation (and
-        // a second check started meanwhile) wait for a single refresh before reading versions.
-        yield* Effect.forEach(
-          new Map(
-            resolved.flatMap(({ instance, maintenance }) =>
-              instance.enabled && maintenance.refreshLatestVersionSource
-                ? [
-                    [
-                      maintenance.refreshLatestVersionSource.key,
-                      maintenance.refreshLatestVersionSource.run,
-                    ] as const,
-                  ]
-                : [],
-            ),
+      // The version cache shares a key's run in flight, so instances on one installation (and
+      // a second check started meanwhile) wait for a single refresh before reading versions.
+      yield* Effect.forEach(
+        new Map(
+          resolved.flatMap(({ instance, maintenance }) =>
+            instance.enabled && maintenance.refreshLatestVersionSource
+              ? [
+                  [
+                    maintenance.refreshLatestVersionSource.key,
+                    maintenance.refreshLatestVersionSource.run,
+                  ] as const,
+                ]
+              : [],
           ),
-          ([key, run]) => latestVersions.cached(key, Effect.as(run, null)),
-          { concurrency: "unbounded", discard: true },
-        );
-      }
+        ),
+        ([key, run]) => latestVersions.cached(key, Effect.as(run, null)),
+        { concurrency: "unbounded", discard: true },
+      );
       yield* Effect.forEach(
         resolved.flatMap(({ maintenance }) => latestProviderVersionCacheKeys(maintenance)),
         latestVersions.invalidate,
         { discard: true },
       );
+      // Сюда попадают только явные проверки. При выключенных фоновых снапшот сам версию не
+      // запросит, поэтому узнаём её здесь.
+      if (!(yield* updateChecksEnabled)) {
+        yield* Effect.forEach(
+          resolved.filter(({ instance }) => instance.enabled),
+          ({ maintenance }) =>
+            resolveLatestProviderVersion(maintenance).pipe(
+              Effect.provideService(HttpClient.HttpClient, httpClient),
+              Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
+      }
       yield* Ref.update(cacheGenerationRef, (generation) => generation + 1);
     });
 

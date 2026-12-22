@@ -252,6 +252,7 @@ export const toolkitCapabilities = [
   ["orchestration", EnvironmentToolkit],
   ["orchestration", AttachmentToolkit],
   ["orchestration", ThemeToolkit],
+  ["orchestration", HomeWidgetToolkit],
   ["worktree", WorktreeToolkit],
   ["pull-requests", PullRequestsToolkit],
   ["issues", IssuesToolkit],

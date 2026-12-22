@@ -57,7 +57,6 @@ import {
   AntigravityProviderCapabilities,
   antigravityServesT3Code,
   antigravitySessionMode,
-  isAntigravityTextGenerationAvailable,
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 } from "../acp/AntigravityConfig.ts";
@@ -326,11 +325,14 @@ function withVersionAdvisory(input: {
   if (state === undefined) return snapshot;
   if (activeObservation?.executable.source === "path") {
     const currentVersion = activeObservation.executable.version ?? snapshot.version;
-    const latestVersion = checksEnabled ? manifestLatestVersion : null;
     const maintenanceCapabilities =
       activeObservation.pathMaintenance ?? manualAntigravityMaintenance;
-    // При отключённых проверках обновлений сохраняем `canUpdate: true` для standalone PATH `agy`.
-    if (!currentVersion || (latestVersion === null && maintenanceCapabilities.update === null)) {
+    // При выключенных проверках версию манифеста приносит только явная проверка пользователя;
+    // до неё сохраняем `canUpdate: true` для standalone PATH `agy`.
+    if (
+      !currentVersion ||
+      (manifestLatestVersion === null && maintenanceCapabilities.update === null)
+    ) {
       return snapshot;
     }
     return {
@@ -338,7 +340,7 @@ function withVersionAdvisory(input: {
       versionAdvisory: createProviderVersionAdvisory({
         driver: DRIVER,
         currentVersion,
-        latestVersion,
+        latestVersion: manifestLatestVersion,
         checkedAt: snapshot.checkedAt,
         maintenanceCapabilities,
       }),

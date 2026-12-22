@@ -303,12 +303,27 @@ it.layer(
     ),
   );
 
-  it.effect("does not fetch latest provider versions when update checks are disabled", () =>
-    enrichProviderSnapshotWithVersionAdvisory(
-      { ...installedPackageToolProvider, installedVersion: "1.1.0" },
-      manualPackageTool,
-      { enableProviderUpdateChecks: false },
-    ).pipe(
+  it.effect("shows only versions an explicit check found when update checks are disabled", () =>
+    Effect.gen(function* () {
+      const enrich = enrichProviderSnapshotWithVersionAdvisory(
+        { ...installedPackageToolProvider, installedVersion: "1.1.0" },
+        manualPackageTool,
+        { enableProviderUpdateChecks: false },
+      );
+      expect((yield* enrich).versionAdvisory).toMatchObject({
+        status: "unknown",
+        currentVersion: "1.1.0",
+        latestVersion: null,
+        checkedAt: "2026-04-10T00:00:00.000Z",
+      });
+
+      const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+      yield* latestVersions.cached("@example/package-tool", Effect.succeed("1.2.0"));
+      expect((yield* enrich).versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "1.2.0",
+      });
+    }).pipe(
       Effect.provide(ProviderLatestVersions.layer),
       Effect.provideService(
         HttpClient.HttpClient,
@@ -316,14 +331,6 @@ it.layer(
           Effect.die("disabled provider update checks should not make an HTTP request"),
         ),
       ),
-      Effect.map((provider) => {
-        expect(provider.versionAdvisory).toMatchObject({
-          status: "unknown",
-          currentVersion: "1.1.0",
-          latestVersion: null,
-          checkedAt: "2026-04-10T00:00:00.000Z",
-        });
-      }),
     ),
   );
 

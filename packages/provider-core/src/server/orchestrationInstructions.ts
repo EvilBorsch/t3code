@@ -58,24 +58,6 @@ const T3_CODE_VISUAL_REPLY_INSTRUCTIONS = `- Answer data with a trend or compari
 
 const T3_CODE_PREVIEW_USE_INSTRUCTIONS = `- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`;
 
-export const t3CodeOrchestrationSections = (
-  nativeSubagents = true,
-  options: T3CodeOrchestrationOptions = {},
-): ReadonlyArray<string> => [
-  ...t3CodeThreadToolSections(nativeSubagents, options),
-  `### Visuals and preview
-
-${T3_CODE_VISUAL_REPLY_INSTRUCTIONS}
-${T3_CODE_PREVIEW_USE_INSTRUCTIONS}`,
-];
-
-export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
-
-${t3CodeOrchestrationSections(true, options).join("\n\n")}
-`;
-
-export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstructions();
-
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## T3 Code browser

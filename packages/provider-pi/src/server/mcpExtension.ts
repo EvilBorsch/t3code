@@ -840,19 +840,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const customPrompt = env(piMcpConfig.SYSTEM_PROMPT_ENV);
-    const orchestration = pi.getActiveTools().includes("subagent")
-      ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
-      : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
-    const instructions =
-      customPrompt !== undefined
-        ? customPrompt
-        : orchestration +
-          "\n\n" +
-          piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
-          (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1"
-            ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS
-            : "");
+    // Текст собирает сервер под инструменты сессии; без него агенту нечего сообщать о T3.
+    const instructions = env(piMcpConfig.SYSTEM_PROMPT_ENV);
     if (!instructions) return undefined;
     const sections = event.systemPromptOptions?.sections;
     if (
