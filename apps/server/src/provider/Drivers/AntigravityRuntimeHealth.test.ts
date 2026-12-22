@@ -62,7 +62,6 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const node = yield* HostProcess.ExecutablePath;
-  const environment = yield* HostProcess.Environment;
   const agent = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
@@ -107,10 +106,16 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       ...(source === "override" ? { binaryPath: executable } : {}),
     },
     environment: [
-      { name: "PATH", value: `${root}:${environment.PATH ?? ""}`, sensitive: false },
+      // Изолируем PATH и HOME от установленного на хосте `~/.local/bin/agy`, иначе после
+      // деградации тестового бинаря до 1.5.0 резолвер подхватит настоящий agy с машины.
+      { name: "HOME", value: root, sensitive: false },
+      { name: "PATH", value: `${root}:/usr/bin:/bin`, sensitive: false },
       { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
     ],
-  }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation));
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, root),
+    Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
+  );
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
   return {
     fs,

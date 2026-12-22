@@ -129,8 +129,8 @@ const WINDOW: UsageSummaryInput = {
 };
 
 const setup = Effect.gen(function* () {
-  const home = yield* Effect.promise(() =>
-    NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-service-test-")),
+  const home = yield* Effect.promise(async () =>
+    NodeFSP.realpath(await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-service-test-"))),
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true })),
@@ -541,9 +541,10 @@ describe("UsageService", () => {
           assert.notStrictEqual(folded("codex"), folded(hiddenId));
           const service = yield* UsageService.make;
           yield* setHidden(hidden);
+          // Форк (§1): без явного `denied` usageAccess включён по умолчанию.
           const unasked = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(unasked), 5);
-          assert.isTrue(unasked.accessRequests?.some((request) => request.instanceId === hiddenId));
+          assert.strictEqual(totalOutputTokens(unasked), 18);
+          assert.deepStrictEqual(unasked.accessRequests, []);
           yield* setHidden({ ...hidden, usageAccess: "allowed" });
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
           yield* setHidden({ ...hidden, usageAccess: "denied" });
@@ -1877,17 +1878,17 @@ describe("UsageService", () => {
           const settingsService = yield* ServerSettings.ServerSettingsService;
           const setInstances = (providerInstances: Record<string, ProviderInstanceConfig>) =>
             settingsService.updateSettings({ providerInstances });
+          // Форк (§1): без явного `denied` usageAccess включён по умолчанию, поэтому
+          // сценарий «ничего не разрешено» проверяем через `denied`.
           yield* setInstances({
-            [ProviderInstanceId.make("claudeAgent")]: claude,
+            [ProviderInstanceId.make("claudeAgent")]: { ...claude, usageAccess: "denied" },
             [ProviderInstanceId.make("codex")]: disabledAllowed,
           });
           const service = yield* UsageService.make;
           const asked = yield* service.readSummary(provisional);
           assert.deepStrictEqual(asked.buckets, []);
           assert.strictEqual(asked.pricing.status, "unavailable");
-          assert.isTrue(
-            asked.accessRequests?.some((request) => request.instanceId === "claudeAgent"),
-          );
+          assert.deepStrictEqual(asked.accessRequests, []);
           assert.strictEqual(coldFetches, 0);
 
           yield* setInstances({
@@ -3679,6 +3680,12 @@ describe("UsageService", () => {
       });
       const settings = {
         providerInstances: {
+          // Форк (§1): дефолтный codex тоже разрешён по умолчанию; отключаем его, чтобы
+          // проверять только пару тестовых инстансов.
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+          },
           [ProviderInstanceId.make("codex-first")]: {
             driver: ProviderDriverKind.make("codex"),
             config: { homePath: first },
