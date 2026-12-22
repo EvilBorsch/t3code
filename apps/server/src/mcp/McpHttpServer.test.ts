@@ -47,10 +47,13 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as HomeWidgets from "../homeWidgets.ts";
 import * as ServerHttp from "../http.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
@@ -1247,7 +1250,7 @@ const layerAllToolkits = (capabilities: ReadonlySet<McpInvocationContext.McpCapa
         Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
         Layer.mock(IssueService.IssueService)({}),
         Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-        Layer.mock(PullRequestService.PullRequestService)({}),
+        Layer.mock(PullRequestService.PullRequestService)({ pollsChecks: () => false }),
         Layer.mock(GitManager.GitManager)({}),
         Layer.mock(FeedbackStore.FeedbackStore)({}),
         Layer.mock(MilestoneHub.MilestoneHub)({}),
@@ -1255,6 +1258,8 @@ const layerAllToolkits = (capabilities: ReadonlySet<McpInvocationContext.McpCapa
         Layer.mock(Workflows.Workflows)({}),
         Layer.mock(ThreadImportService.ThreadImportService)({}),
         Layer.mock(HandoffImport.HandoffImport)({}),
+        Layer.mock(HomeWidgets.HomeWidgetService)({}),
+        Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
         Layer.mock(ThreadHandoff.ThreadHandoff)({}),
       ),
     ),

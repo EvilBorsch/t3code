@@ -19,7 +19,7 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
         providerInstanceId: instance,
         endpoint: "http://127.0.0.1/mcp",
         authorizationHeader: "Bearer token",
-        browserToolsAvailable: false,
+        capabilities: new Set<string>(),
         mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
         tools: {
           servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],

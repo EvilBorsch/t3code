@@ -281,6 +281,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
               pathOrDescriptor: path,
             }),
           ),
+    // oxlint-disable-next-line effecttsgo/effect-fn-opportunity -- Заглушке файловой системы спан не нужен.
     readFileString: (path) => {
       if (path.endsWith("app-update.yml") && options.appUpdateYml !== undefined) {
         return Effect.succeed(options.appUpdateYml);

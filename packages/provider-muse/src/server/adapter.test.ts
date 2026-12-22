@@ -176,7 +176,8 @@ describe("MuseAdapter", () => {
         [["html"], false],
         [["orchestration", "worktree", "pull-requests", "html"], true],
       ] as const) {
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set({
           environmentId: EnvironmentId.make("test-environment"),
           threadId: THREAD_ID,
           providerSessionId: "test-session",
@@ -185,12 +186,10 @@ describe("MuseAdapter", () => {
           authorizationHeader: "Bearer thread-scoped-test-token",
           capabilities: new Set(capabilities),
         });
-        const fake = yield* makeFakeMuse();
+        const fake = yield* makeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-        const harness = yield* makeHarness(fake);
-        yield* harness.runtime.startTurn(
-          yield* turnInput(harness.providerThread, 1, harness.policy),
-        );
+        const { thread } = yield* openMuse(fake);
+        yield* thread.startTurn("Hello Muse");
         const call = yield* fake.takeCall("turn/start");
         const runtimeText = String(
           (call.params.input as ReadonlyArray<{ readonly text?: string }>)[0]?.text,
@@ -198,7 +197,7 @@ describe("MuseAdapter", () => {
         assert.include(runtimeText, "<runtime_info>");
         assert.strictEqual(runtimeText.includes("link_pull_request"), linksPullRequests);
       }
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>

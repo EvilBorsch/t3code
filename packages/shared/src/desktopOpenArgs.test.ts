@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the sync pending-file IPC on a real temp directory.
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

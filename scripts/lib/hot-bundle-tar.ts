@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs in both pre-Effect boot/publish scripts and Node extraction.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs in both pre-Effect boot/publish scripts and Node extraction.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";

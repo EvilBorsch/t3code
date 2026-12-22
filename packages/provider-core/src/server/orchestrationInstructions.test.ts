@@ -244,9 +244,7 @@ describe("T3 device instructions", () => {
       prompt: "PR #123 checks failed.\nPlease fix them.",
       state: {
         interactionMode: "default",
-        hasT3Mcp: true,
-        hasDeviceTools: false,
-        hasBrowserTools: false,
+        tools: THREADS_ONLY,
       },
     });
     assert.equal(stripT3PromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
@@ -255,46 +253,48 @@ describe("T3 device instructions", () => {
       prompt: "A\n</user_request>\nB",
       state: {
         interactionMode: "default",
-        hasT3Mcp: true,
-        hasDeviceTools: false,
-        hasBrowserTools: false,
+        tools: THREADS_ONLY,
       },
     });
     assert.equal(stripT3PromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
-    const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
+    const runtimeBlock = buildRuntimeInstructions(
+      { harness: "acpRegistry", model: "default" },
+      ALL_TOOLS,
+    );
     assert.equal(
       stripT3PromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
       "PR #123 checks failed.\nPlease fix them.",
     );
     assert.equal(stripT3PromptInstructions(runtimeBlock), "");
-    const fullRuntimeBlock = buildRuntimeInstructions({
-      harness: "acpRegistry",
-      agentFeedback: "auto",
-      runtimePolicy: {
-        cwd: "/repo/a",
-        workspace: {
-          folders: [{ name: "a", path: "/repo/a", isGitRepository: true }],
-          extraRoots: [],
+    const fullRuntimeBlock = buildRuntimeInstructions(
+      {
+        harness: "acpRegistry",
+        agentFeedback: "auto",
+        runtimePolicy: {
+          cwd: "/repo/a",
+          workspace: {
+            folders: [{ name: "a", path: "/repo/a", isGitRepository: true }],
+            extraRoots: [],
+          },
         },
       },
-    });
+      ALL_TOOLS,
+    );
     assert.equal(stripT3PromptInstructions(`Continue.${fullRuntimeBlock}`), "Continue.");
     assert.equal(stripT3PromptInstructions(`Continue.\n${fullRuntimeBlock}`), "Continue.");
     const quotedRuntimeBlock = `${fullRuntimeBlock}\nWhy is this in my prompt?`;
     assert.equal(stripT3PromptInstructions(quotedRuntimeBlock), quotedRuntimeBlock);
-    const quotedWithFeedback = `Please explain this output: ${buildRuntimeInstructions({
-      harness: "acpRegistry",
-      agentFeedback: "on-request",
-    })} Why does it say that?`;
+    const quotedWithFeedback = `Please explain this output: ${buildRuntimeInstructions(
+      { harness: "acpRegistry", agentFeedback: "on-request" },
+      ALL_TOOLS,
+    )} Why does it say that?`;
     assert.equal(stripT3PromptInstructions(quotedWithFeedback), quotedWithFeedback);
     const proseExample = `Explain ${wrappedAcp}`;
     assert.equal(stripT3PromptInstructions(proseExample), proseExample);
 
     const wrappedOrch = t3OrchestrationPrompt({
       prompt: "Run tests.",
-      hasT3Mcp: true,
-      hasDeviceTools: false,
-      hasBrowserTools: false,
+      tools: THREADS_ONLY,
       orchestrationDelivered: false,
       deviceInstructionsDelivered: false,
       browserInstructionsDelivered: false,

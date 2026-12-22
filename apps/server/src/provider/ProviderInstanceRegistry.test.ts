@@ -34,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -94,6 +95,9 @@ const layerBackgroundPolicyAlwaysRun = Layer.succeed(
     shouldRunScopeWork: () => Effect.succeed(true),
     shouldRunOpportunisticWork: Effect.succeed(true),
     shouldRunHostWork: Effect.succeed(true),
+    retainProviderSession: () => Effect.void,
+    shouldContactProvider: () => Effect.succeed(true),
+    providerDemandChanges: Stream.never,
   }),
 );
 

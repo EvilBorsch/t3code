@@ -73,9 +73,7 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
         Story.advance("1 second"),
         Activity.expectReports(hostA, "scope edit reported to hostA", (reports, { mark }) => {
           expect(reports).toHaveLength(mark + 1);
-          expect(reports.at(-1)?.scopes).toEqual([
-            { type: "vcs-status", cwd: "/repo-a" },
-          ]);
+          expect(reports.at(-1)?.scopes).toEqual([{ type: "vcs-status", cwd: "/repo-a" }]);
         }),
         Activity.expectReports(hostB, "unchanged hostB skipped", (reports, { mark }) => {
           expect(reports).toHaveLength(mark);

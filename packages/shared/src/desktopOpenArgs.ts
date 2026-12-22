@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - sync pending-file IPC between CLI and Electron.
-// @effect-diagnostics globalDate:off - pending intent freshness uses wall-clock ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- sync pending-file IPC between CLI and Electron.
+// oxlint-disable effecttsgo/global-date -- pending intent freshness uses wall-clock ISO timestamps.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

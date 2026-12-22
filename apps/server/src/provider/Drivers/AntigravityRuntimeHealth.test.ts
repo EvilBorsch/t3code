@@ -34,9 +34,7 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
           shouldContactProvider: () => Effect.succeed(true),
         });
       }),
-    ).pipe(
-      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
-    ),
+    ).pipe(Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()))),
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(

@@ -671,6 +671,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 49_142,
         alreadyDeliveredItemIds: new Set(),
+        threadReadAvailable: true,
         inject: (value) =>
           Effect.sync(() => {
             delivered = value.messages.map((item) => item.itemId);

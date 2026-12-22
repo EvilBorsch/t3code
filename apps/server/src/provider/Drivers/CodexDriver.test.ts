@@ -88,9 +88,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
           shouldContactProvider: () => Effect.succeed(true),
         });
       }),
-    ).pipe(
-      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
-    ),
+    ).pipe(Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()))),
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(ModelManifest.layerTest),
@@ -792,6 +790,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const host = yield* ProviderHost.ProviderHost;
       const installation = yield* CodexInstallation.CodexInstallation;
       const serverConfig = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
       let acquires = 0;
       yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("managed-idle"),
@@ -801,7 +800,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         config: {
           ...CodexDriver.defaultConfig(),
           setupMode: "managed",
-          homePath: NodePath.join(serverConfig.stateDir, "managed-idle-home"),
+          homePath: path.join(serverConfig.stateDir, "managed-idle-home"),
         },
       }).pipe(
         Effect.provideService(ProviderHost.ProviderHost, {

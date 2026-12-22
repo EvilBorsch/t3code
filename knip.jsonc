@@ -2,6 +2,12 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   // Exported types are part of our contracts even before they have consumers.
   "rules": { "types": "off", "nsTypes": "off" },
+  // Форк: код upstream, который форк не вызывает. Не удаляем, чтобы не плодить конфликты слияния.
+  "ignoreIssues": {
+    "apps/web/src/state/npmRelease.ts": ["exports"],
+    "packages/shared/src/cliRelease.ts": ["exports"],
+    "packages/shared/src/otelEnvironment.ts": ["exports"],
+  },
   // These executables are supplied by the OS or installed separately from npm.
   "ignoreBinaries": ["eas", "file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],
   "workspaces": {

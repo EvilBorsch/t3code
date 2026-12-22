@@ -180,6 +180,9 @@
   "apps/mobile/src/state/use-vcs-action-state.test.tsx",
   "apps/mobile/src/widgets/SubscriptionUsageCoordinator.test.tsx",
   "apps/mobile/src/widgets/useSubscriptionUsage.test.ts",
+  "apps/server/src/mcp/McpHttpServer.test.ts",
+  "apps/server/src/provider/ProviderRegistry.test.ts",
+  "apps/server/src/secrets/SecretCheck.test.ts",
   "apps/web/src/bootstrap.test.ts",
   "apps/web/src/browser/ElectronBrowserHost.browser.test.tsx",
   "apps/web/src/browser/ServerBrowserSurface.browser.test.tsx",
@@ -203,6 +206,7 @@
   "apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx",
   "apps/web/src/components/ChatView.modelPick.browser.test.tsx",
   "apps/web/src/components/ChatView.previewAttach.browser.test.tsx",
+  "apps/web/src/components/ChatView.signedOutSend.browser.test.tsx",
   "apps/web/src/components/CommandPalette.browser.test.tsx",
   "apps/web/src/components/CommandPalette.composition.browser.test.tsx",
   "apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx",
@@ -428,5 +432,6 @@
   "packages/source-control-gitlab/src/server/GitLabSourceControlProvider.test.ts",
   "packages/source-control-tanstack-source/src/server/TanStackSourcePullRequestProvider.test.ts",
   "packages/source-control-tanstack-source/src/server/tanStackSourceMediaFetch.test.ts",
-  "packages/tailscale/src/tailscale.test.ts"
+  "packages/tailscale/src/tailscale.test.ts",
+  "scripts/sign-macos-local.test.ts"
 ]

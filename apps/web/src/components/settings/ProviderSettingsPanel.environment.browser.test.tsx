@@ -474,14 +474,17 @@ describe("EnvironmentProviderSettings instance removal", () => {
     const initial = provider();
     await setProviders([initial]);
     let resolveRefresh!: (value: AsyncResult.AsyncResult<undefined>) => void;
+
+    await using _screen = await render(panel());
+    // Открытие страницы само проверяет провайдеров; дальше интересна только ручная проверка.
+    expect(state.refresh).toHaveBeenCalledTimes(1);
+    state.refresh.mockClear();
     state.refresh.mockImplementationOnce(
       () =>
         new Promise<AsyncResult.AsyncResult<undefined>>((resolve) => {
           resolveRefresh = resolve;
         }),
     );
-
-    await using _screen = await render(panel());
     await userEvent.click(page.getByRole("button", { name: /Refresh provider status/ }));
     expect(state.refresh).toHaveBeenCalledTimes(1);
 

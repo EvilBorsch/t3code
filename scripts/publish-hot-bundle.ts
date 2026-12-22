@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Standalone Node CLI publisher script without Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Standalone Node CLI publisher script without Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

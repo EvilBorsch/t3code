@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Runs synchronously before Electron main and Effect initialize.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Runs synchronously before Electron main and Effect initialize.
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
