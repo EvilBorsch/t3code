@@ -698,10 +698,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     // Браузерные тесты идут отдельно: в общем прогоне единственный процесс Vite занят остальными
-    // файлами, и страница ждёт свои модули дольше лимита теста.
+    // файлами, и страница ждёт свои модули дольше лимита теста. После смены lockfile Vite собирает
+    // зависимости заново до первого подключения браузера, и стандартной минуты на это не хватает.
     ...[
-      { name: "test", tests: vitestTests.filter((file) => !BROWSER_TEST.test(file)) },
-      { name: "browser test", tests: vitestTests.filter((file) => BROWSER_TEST.test(file)) },
+      { name: "test", flags: [], tests: vitestTests.filter((file) => !BROWSER_TEST.test(file)) },
+      {
+        name: "browser test",
+        flags: ["--browser.connectTimeout=400000"],
+        tests: vitestTests.filter((file) => BROWSER_TEST.test(file)),
+      },
     ]
       .filter((group) => group.tests.length > 0)
       .map((group) => ({
@@ -709,6 +714,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           "test",
           "run",
           "--passWithNoTests",
+          ...group.flags,
           ...group.tests,
         ]),
         serial: true,
