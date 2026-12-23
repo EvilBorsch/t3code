@@ -7,8 +7,6 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
-// Маршрут грузит боковую панель лениво, и первая сборка занимает больше лимита теста.
-import "~/components/AppSidebarLayout";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";
@@ -36,6 +34,11 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 const first = threadWithHistory("search-first", 1);
 const second = threadWithHistory("search-second", 1);
 const storageKey = "t3code:thread-search-history:v1";
+
+// Роутер грузит страницу чата отдельным куском. Как и импорты, он загружается до тестов:
+// под нагрузкой это дольше лимита одного теста.
+const chunkRouter = getRouter(createMemoryHistory());
+await chunkRouter.loadRouteChunk(chunkRouter.routesById["/_chat"]);
 
 // Mounts the whole app on the second thread with `history` as the saved recent searches.
 // Each test mounts its own app: one long flow overran the per-test timeout on slow CI runners.
