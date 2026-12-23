@@ -285,3 +285,53 @@ describe("isRelayTracingEnabled", () => {
     }),
   );
 });
+
+describe("resolveTelemetryStatus", () => {
+  const tierOf = (
+    env: Record<string, string>,
+    configuredTier?: "off" | "minimal" | "full",
+    deniedByPolicy?: string,
+  ) => {
+    const status = OtelEnvironment.resolveTelemetryStatus({ env, configuredTier, deniedByPolicy });
+    return [status.effectiveTier, status.lockDetail ?? null] as const;
+  };
+
+  // ФОРК-ТЕЛЕМЕТРИЯ: выбор из настроек действует только после явного T3CODE_TELEMETRY_ENABLED=true.
+  it("stays off until the environment opts in, then uses the saved choice", () => {
+    const lockedOff = ["off", "T3CODE_TELEMETRY_ENABLED"] as const;
+    assert.deepStrictEqual(tierOf({}), lockedOff);
+    assert.deepStrictEqual(tierOf({}, "full"), lockedOff);
+    assert.deepStrictEqual(tierOf({ T3CODE_TELEMETRY_TIER: "full" }, "full"), lockedOff);
+    const optedIn = { T3CODE_TELEMETRY_ENABLED: "true" };
+    assert.deepStrictEqual(tierOf(optedIn), ["minimal", null]);
+    assert.deepStrictEqual(tierOf(optedIn, "full"), ["full", null]);
+    assert.deepStrictEqual(tierOf(optedIn, "off"), ["off", null]);
+  });
+
+  it("lets an opt-out win over every opt-in", () => {
+    assert.deepStrictEqual(tierOf({ T3CODE_TELEMETRY_TIER: "full" }, "full", "Acme"), [
+      "off",
+      "Acme",
+    ]);
+    assert.deepStrictEqual(tierOf({ DO_NOT_TRACK: "1", T3CODE_TELEMETRY_TIER: "full" }), [
+      "off",
+      "DO_NOT_TRACK",
+    ]);
+    assert.deepStrictEqual(
+      tierOf({ T3CODE_TELEMETRY_ENABLED: "false", T3CODE_TELEMETRY_TIER: "full" }),
+      ["off", "T3CODE_TELEMETRY_ENABLED"],
+    );
+  });
+
+  it("locks to the environment's tier, and reads an unknown tier as off", () => {
+    const optedIn = { T3CODE_TELEMETRY_ENABLED: "true" };
+    assert.deepStrictEqual(tierOf({ ...optedIn, T3CODE_TELEMETRY_TIER: "Full" }, "off"), [
+      "full",
+      "T3CODE_TELEMETRY_TIER",
+    ]);
+    assert.deepStrictEqual(tierOf({ ...optedIn, T3CODE_TELEMETRY_TIER: "everything" }, "full"), [
+      "off",
+      "T3CODE_TELEMETRY_TIER",
+    ]);
+  });
+});

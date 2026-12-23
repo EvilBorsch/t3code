@@ -332,7 +332,7 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps an agent's background shells and reports each start and end in order", () =>
+  it.effect("reports only the current agent’s background shell starts and exits in order", () =>
     Effect.gen(function* () {
       const start = (conversationId: string, id: number) => {
         let complete: (completion: object) => void = () => {};
@@ -380,12 +380,12 @@ describe("CursorAgentSdkRunner", () => {
       const killed = start("agent-cursor-agent-sdk-test", 10);
       const finished = start("agent-cursor-agent-sdk-test", 20);
       const foreign = start("agent-someone-else", 30);
+      assert.deepStrictEqual([killed.kept, finished.kept, foreign.kept], [true, true, false]);
       killed.complete({ code: null, aborted: true });
       finished.complete({ code: 3, aborted: false, outputPath: "/terminals/20.txt" });
       yield* Deferred.await(reported);
       stops[0]!();
 
-      assert.deepStrictEqual([killed.kept, finished.kept, foreign.kept], [true, true, false]);
       assert.strictEqual(killed.abort.mock.calls.length, 1);
       const shell = (id: string, pid: number) => ({ id, pid, command: "sleep 60" });
       assert.deepStrictEqual(events, [

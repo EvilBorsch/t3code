@@ -1,9 +1,11 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import {
   foldSearchQuery,
+  isMessageWordMatch,
   listNewestFirst,
   rankSearchItems,
   scoreThreadSearch,
+  type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
@@ -19,6 +21,7 @@ import {
   threadSearchMatchKey,
   threadSearchSubject,
   type ThreadSearchShell,
+  type EnvironmentThreadSearchMatch,
 } from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -51,6 +54,7 @@ export interface FilterVisibleThreadListOptions {
 }
 
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
+const NO_MESSAGE_MATCHES: ThreadListMessageMatches = new Map();
 const EMPTY_THREADS: ReadonlyArray<never> = [];
 
 function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
@@ -445,6 +449,9 @@ export function deriveThreadListShelves<
   };
 }
 
+/** Message matches by `threadSearchMatchKey`, best first; `leads` marks `leadFor`. */
+export type ThreadListMessageMatches = ReadonlyMap<string, { readonly leads?: boolean }>;
+
 export interface ThreadListSearchOptions<T> {
   readonly projectTitleOf?: (thread: T) => string | null | undefined;
   readonly environmentLabelOf?: (thread: T) => string | null | undefined;
@@ -465,11 +472,11 @@ export function searchThreadList<
 >(
   threads: readonly T[],
   query: string,
-  contentMatchKeys: ReadonlySet<string> = EMPTY_KEYS,
+  messageMatches: ThreadListMessageMatches = NO_MESSAGE_MATCHES,
   // oxlint-disable-next-line effecttsgo/global-date -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
   searchOptions?: ThreadListSearchOptions<T>,
-): { readonly results: T[]; readonly contentMatches: T[] } {
+): { readonly results: ReadonlyArray<T>; readonly contentMatches: ReadonlyArray<T> } {
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { results: [], contentMatches: [] };
   const rankedTitles = rankSearchItems(threads, (thread, options) =>
@@ -486,30 +493,52 @@ export function searchThreadList<
         picks: false,
       },
     ),
-  ).map(({ item }) => item);
+  );
   // Apply any title cap before excluding title matches from contentMatches so overflow message hits stay reachable.
   const titleMatches =
     searchOptions?.titleLimit === undefined
       ? rankedTitles
       : rankedTitles.slice(0, searchOptions.titleLimit);
-  const listed = new Set(titleMatches);
+  const listed = new Set(titleMatches.map(({ item }) => item));
+  // In the order the server ranked their messages, as the palette lists them.
   const threadByKey = new Map(
     threads.map((thread) => [
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
       thread,
     ]),
   );
-  const contentMatches = [...contentMatchKeys].flatMap((key) => {
+  const contentMatches = [...messageMatches.keys()].flatMap((key) => {
     const thread = threadByKey.get(key);
     return thread && !listed.has(thread) ? [thread] : [];
   });
   return {
     results: listNewestFirst(
-      [...titleMatches, ...contentMatches],
+      [...titleMatches.map(({ item }) => item), ...contentMatches],
       resolveThreadActivityTimestampMs,
     ),
     contentMatches,
   };
+}
+
+/**
+ * Whether a message match may lead a thread list (`nextShownOrder`'s `canLead`): not one for the
+ * open thread, nor for a thread the list already shows for its title, links, project or environment.
+ */
+export function canLeadThreadList(input: {
+  readonly match: EnvironmentThreadSearchMatch | undefined;
+  readonly subject: ThreadSearchSubject | undefined;
+  readonly openThreadKey: string | null;
+  readonly query: string;
+  readonly now: number;
+}): boolean {
+  const { match, subject } = input;
+  return (
+    match !== undefined &&
+    subject !== undefined &&
+    isMessageWordMatch(match.quality) &&
+    scopedThreadKey(scopeThreadRef(match.environmentId, match.threadId)) !== input.openThreadKey &&
+    scoreThreadSearch(foldSearchQuery(input.query), subject, input.now, { picks: false }) === null
+  );
 }
 
 /** The thread list's older-settled scope per environment: its scoped projects, or every project. */

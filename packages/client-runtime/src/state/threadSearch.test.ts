@@ -18,8 +18,11 @@ import {
   makeThreadOpenLedger,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
+  insertLead,
   makeThreadSearchKey,
+  leadFor,
   nextShownOrder,
+  type ShownOrder,
   threadSearchMatchKey,
   threadTitleMatchesQuery,
 } from "./threadSearch.ts";
@@ -162,9 +165,12 @@ describe("searchThreadList", () => {
     searchThread("thread-4", "Homework notes", "2026-10-22T00:00:00.000Z"),
   ];
   const now = Date.parse("2026-10-23T00:00:00.000Z");
-  const contentKeys = (...ids: ReadonlyArray<string>) =>
-    new Set(
-      ids.map((id) => threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) })),
+  const messageMatches = (...ids: ReadonlyArray<string>) =>
+    new Map(
+      ids.map((id) => [
+        threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) }),
+        {},
+      ]),
     );
 
   it("lists title and message matches together, newest first by the date on the row", () => {
@@ -183,7 +189,7 @@ describe("searchThreadList", () => {
     const { results, contentMatches } = searchThreadList(
       [...threads, finishedToday],
       "work",
-      contentKeys("thread-1", "thread-2"),
+      messageMatches("thread-1", "thread-2"),
       now,
     );
     expect(results.map((thread) => thread.id)).toEqual([
@@ -204,7 +210,7 @@ describe("searchThreadList", () => {
         environmentId: envB,
       },
     ];
-    const result = searchThreadList(multiEnvThreads, "beebox auth", new Set(), now, {
+    const result = searchThreadList(multiEnvThreads, "beebox auth", new Map(), now, {
       projectTitleOf: () => "t3code",
       environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
     });
@@ -212,7 +218,7 @@ describe("searchThreadList", () => {
   });
 
   it("keeps message matches visible when titleLimit trims overflow title matches", () => {
-    const result = searchThreadList(threads, "work", contentKeys("thread-4", "thread-2"), now, {
+    const result = searchThreadList(threads, "work", messageMatches("thread-4", "thread-2"), now, {
       titleLimit: 1,
     });
     expect(result.results.map((thread) => thread.id)).toEqual(["thread-4", "thread-2", "thread-1"]);
@@ -330,6 +336,46 @@ it("reranks freely while nextShownOrder is unlocked, then locks on settlement", 
   const locked = nextShownOrder(unlocked, "rust", ["c0", ...slow, ...fast], 10, { locked: true });
   expect(locked.keys.slice(0, 10)).toEqual(unlocked.keys.slice(0, 10));
   expect(locked.keys[10]).toBe("c0");
+});
+
+it("holds the leading match once locked, and never adds one above rows the user moved into", () => {
+  const canLead = (key: string) => key !== "weak";
+  const next = (previous: ShownOrder | null, query: string, ranked: string[], locked: boolean) =>
+    nextShownOrder(previous, query, ranked, 10, { locked, canLead });
+
+  const fast = next(null, "acme", ["weak", "a"], false);
+  expect(fast.lead).toBe("a");
+  expect(next(fast, "acme", ["b", "a"], false).lead).toBe("b");
+  expect(next(fast, "acme", ["b", "a"], true).lead).toBe("a");
+  const none = next(null, "acme", ["weak"], false);
+  expect(next(none, "acme", ["b", "weak"], true).lead).toBeNull();
+
+  // A longer query hides it at once, and results that arrive after the user moved bring none back.
+  expect(leadFor(fast, "acme ")).toBe("a");
+  expect(leadFor(fast, "acmel")).toBeNull();
+  expect(next(fast, "acmel", ["a"], true).lead).toBeNull();
+});
+
+it("places the leading message match among the threads by date", () => {
+  const row = (key: string, shownAt?: number, secondary = false) => ({
+    key,
+    secondary,
+    ...(shownAt === undefined ? {} : { threadSearch: { title: key, activityAt: null, shownAt } }),
+  });
+  const rows = [
+    row("action"),
+    row("new", 30),
+    row("old", 10),
+    row("open", 40, true),
+    row("project"),
+  ];
+  const keysWith = (lead: ReturnType<typeof row>) => insertLead(rows, lead).map(({ key }) => key);
+
+  expect(keysWith(row("lead", 20))).toEqual(["action", "new", "lead", "old", "open", "project"]);
+  expect(keysWith(row("lead", 5))).toEqual(["action", "new", "old", "lead", "open", "project"]);
+  expect(
+    insertLead([row("new", 30), row("project")], row("lead", 5)).map(({ key }) => key),
+  ).toEqual(["new", "lead", "project"]);
 });
 
 it("marks untouched automated threads and settled/pinned flags in subjects", () => {

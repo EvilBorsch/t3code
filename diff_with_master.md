@@ -8,7 +8,7 @@
 > This file describes the **current** delta only. Features upstream has since absorbed, or that
 > its rewrites made obsolete, are listed once under _Absorbed or obsolete_ so nobody re-adds them.
 
-**Sync status 2026-12-22:** merged `upstream/main` at `146d4b690b` (+343 commits, mostly fixes and performance; Claude Opus 5.6 and Sonnet 5.6, Electron 44.13.3, state migration 177; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-21 at `c107b68a91` (+3,782 commits: `/fork` from last reply, `:` local skill expansion in composer, sidebar environment filtering, thread group icons/colors/tints, `Ctrl+Tab` recent-thread switching, `Ctrl+Shift+,/.` reasoning effort shortcuts, interactive Home Screen widgets on mobile, Cohere Transcribe 2 local dictation & M4A voice messages, screen-sharing secret masking & inline pasted API key protection, GitHub PR artifacts view, automatic CLI updates opt-in per environment, per-account quota & reset times, open-thread-at-last-message, agent-arranged sidebar rows, MCP tools on mobile, terminal-opened URLs in thread browser, PR stack merge). Previous sync 2026-12-11 at `726c83dd12` (+519 commits: zero-token scheduled-task gate scripts, redesigned voice composer/settings, launched-thread caller wake, Linked environments out of Labs, Tab-complete default on in Settings → Threads, Antigravity transport/restart recovery & swarm watchdog fixes, Windows child-process cleanup, SQLite WAL & diff worker perf; `shellAbiHash` unchanged at `417655e4d9c16b2f`). Previous sync 2026-12-10 at `cfd39ab7a6` (desktop `0.1.15`, pnpm 12.26 / vite-plus 1.9, Effect 4.2, `apps/mobile-nitro`, thread pop-out windows, subagents panel, Settings → Tools MCP gateway/manager, Read-Aloud speech, upstream standalone PATH `agy update` & `oauth-personal` Keychain limits; `boringSidebarEnabled` returned to upstream default `false`, `autoResumeLimitedThreads` defaulted to `true`), 2026-12-02 at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP), 2026-11-29 at `df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
+**Sync status 2026-12-23:** merged `upstream/main` at `34313831622` (+420 commits: about 320 fixes and 70 performance changes, telemetry tiers (§19), file links open in a dialog, optional deletion of old tool calls, Cursor SDK 1.7.0 (§30), state migrations 178–181; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-22 at `146d4b690b` (+343 commits, mostly fixes and performance; Claude Opus 5.6 and Sonnet 5.6, Electron 44.13.3, state migration 177; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-21 at `c107b68a91` (+3,782 commits: `/fork` from last reply, `:` local skill expansion in composer, sidebar environment filtering, thread group icons/colors/tints, `Ctrl+Tab` recent-thread switching, `Ctrl+Shift+,/.` reasoning effort shortcuts, interactive Home Screen widgets on mobile, Cohere Transcribe 2 local dictation & M4A voice messages, screen-sharing secret masking & inline pasted API key protection, GitHub PR artifacts view, automatic CLI updates opt-in per environment, per-account quota & reset times, open-thread-at-last-message, agent-arranged sidebar rows, MCP tools on mobile, terminal-opened URLs in thread browser, PR stack merge). Previous sync 2026-12-11 at `726c83dd12` (+519 commits: zero-token scheduled-task gate scripts, redesigned voice composer/settings, launched-thread caller wake, Linked environments out of Labs, Tab-complete default on in Settings → Threads, Antigravity transport/restart recovery & swarm watchdog fixes, Windows child-process cleanup, SQLite WAL & diff worker perf; `shellAbiHash` unchanged at `417655e4d9c16b2f`). Previous sync 2026-12-10 at `cfd39ab7a6` (desktop `0.1.15`, pnpm 12.26 / vite-plus 1.9, Effect 4.2, `apps/mobile-nitro`, thread pop-out windows, subagents panel, Settings → Tools MCP gateway/manager, Read-Aloud speech, upstream standalone PATH `agy update` & `oauth-personal` Keychain limits; `boringSidebarEnabled` returned to upstream default `false`, `autoResumeLimitedThreads` defaulted to `true`), 2026-12-02 at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP), 2026-11-29 at `df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
 defaults: CI detection,`DO_NOT_TRACK`; the fork's opt-in is re-applied, see §19), and
 2026-11-23 at `d1a6c35f73`(desktop`0.1.11`, migrations 103–110, Node `26.13.1`per`engines`). Upstream ships UI i18n (General Translation v12): fork UI strings go
 through ``gt`…` `` / `<T>` / ``msg`…` `` with keys in every locale catalog (`apps/web/src/i18n/translations`,
@@ -404,40 +404,40 @@ passes `options.compactFirst`, and `ChatView.logic.ts` `planComposerTurn` compac
 There is no keep-full-history state. Upstream's idle-compaction setting still applies: "When you
 return" is this chip, "Never" hides it. The chip reads "Summarize {tokens} tokens of history";
 `compactFirst` survives upstream's delayed sends (dictation finishing, images preparing), and a
-fresh session never compacts first. Browser test: `ChatView.handoffCompaction.browser.test.tsx`
-(Enter after a provider switch sends without `/compact`; a chip click sends `/compact` then the
-draft). User doc: `docs/user/providers-claude.md`. Upstream's **mobile app** (#34263) compacts stale
+fresh session never compacts first. Browser tests in `ChatView.browser.test.tsx`: "sends a Codex follow-up on
+a cold Claude thread without compacting first" and "drops the compact offer while /clear is armed, and its chip
+compacts before sending". User doc: `docs/user/providers-claude.md`. Upstream's **mobile app** (#34263) compacts stale
 Claude threads before sending with no chip; that is upstream's and not covered by this section.
 
 ## 19. Telemetry forbidden
 
 **Hard rule of the fork: nothing leaves the machine for T3's telemetry unless the user explicitly
 sets `T3CODE_TELEMETRY_ENABLED=true`.** Upstream sends product events (`ingest.t3.codes` → PostHog)
-and relay traces (Axiom) by default and only skips CI runners and `DO_NOT_TRACK=1`. The fork keeps
-upstream's code and its `DO_NOT_TRACK` / managed-policy / OTel kill switches, but every default is
-`false`. Upstream's agent feedback reports go out through `AnalyticsService.record`, so they are
-covered by the same gate.
+and relay traces (Axiom) at the level chosen in Settings, "minimal" by default (#56412). In the fork that
+level counts only after the opt-in: without the variable the status is locked to `off`, Settings shows the
+lock, and neither a saved level nor `T3CODE_TELEMETRY_TIER` turns anything on. Managed policy and
+`DO_NOT_TRACK` still win over the opt-in. Agent feedback reports go out through `AnalyticsService.record`, so
+the same gate covers them.
 
 Every guarded line carries a `ФОРК-ТЕЛЕМЕТРИЯ` comment. **When resolving a merge, never take
 upstream's side of these lines**; upstream rewrites them regularly (2026-11-25: CI detection and
-`DO_NOT_TRACK`), and a silent auto-merge can flip the default back on.
+`DO_NOT_TRACK`; 2026-12-23: tiers), and a silent auto-merge can flip the default back on.
 
-| Layer                                                                                                                         | Fork line                                                                                                                                                           | Upstream default it replaces               |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Product analytics                                                                                                             | `apps/server/src/telemetry/AnalyticsService.ts`: `const enabledByDefault = false`                                                                                   | `!isCiEnvironment(hostEnvironment)`        |
-| Relay tracing (server, `t3 connect`, desktop `getRelayTelemetryEnabled`, the `relayTracingAllowed` the server sends browsers) | `packages/shared/src/otelEnvironment.ts` `isRelayTracingEnabled`: `telemetry.value === true`                                                                        | `telemetry.value ?? !isCiEnvironment(env)` |
-| Relay tracing in the web renderer                                                                                             | `apps/web/src/cloud/publicConfig.ts` `relayTelemetryEnabled()`: `false` outside a window and for the hosted app; otherwise the desktop bridge or the server answers | `true` in both cases                       |
+| Layer                                                                                 | Fork line                                                                                                                                                           | Upstream default it replaces                                   |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Everything the server and desktop send (product events, relay traces, health reports) | `packages/shared/src/otelEnvironment.ts` `resolveTelemetryStatus`: locked to `off` unless `T3CODE_TELEMETRY_ENABLED` is true                                        | the level saved in Settings, `minimal` when unset; `off` on CI |
+| Web client before the server reports its status                                       | `apps/web/src/lib/telemetryFleet.ts`: `readStoredLockTier() ?? "off"`                                                                                               | the client's own choice                                        |
+| Relay tracing in the web renderer                                                     | `apps/web/src/cloud/publicConfig.ts` `relayTelemetryEnabled()`: `false` outside a window and for the hosted app; otherwise the desktop bridge or the server answers | `true` in both cases                                           |
 
-Tests that pin the defaults: `AnalyticsService.test.ts` ("does not send batch requests when
-telemetry is left unset"), `otelEnvironment.test.ts` ("stays off until opted in…"), server
-`cloud/relayTracing.test.ts` ("reports the server's relay tracing policy to clients"), web
-`lib/runtime.test.ts` (hosted app and browser without a server answer export nothing), desktop
-`ipc/methods/window.test.ts`. User doc: `docs/user/telemetry.md` (opt-in wording, keep it on
-merges). After every upstream merge:
+Tests that pin the defaults: `AnalyticsService.test.ts` ("does not send batch requests when telemetry is
+$case"), `otelEnvironment.test.ts`, server `cloud/relayTracing.test.ts` ("reports the server's relay tracing
+policy to clients"), web `lib/runtime.test.ts` (hosted app and browser without a server answer export nothing),
+desktop `ipc/methods/window.test.ts`. User docs: `docs/user/telemetry.md` and `docs/user/faq.md` (opt-in wording,
+keep it on merges). After every upstream merge:
 
 ```bash
 git grep -n "ФОРК-ТЕЛЕМЕТРИЯ"     # 3 code sites + test notes must still be there
-git grep -n "isCiEnvironment(" -- apps packages ':!*.test.ts'   # must not gate a default again
+git grep -n "resolveTelemetryStatus(" -- apps packages ':!*.test.ts'   # every sender must go through it
 ```
 
 Not covered: the mobile app (store builds are upstream's; crash reports default on with their own
@@ -578,7 +578,9 @@ orders them by the date their row shows (`ThreadSearchSubject.shownAt`: last mes
 matches by the message's date (`rankMessageMatches` option `newestFirst`). It covers Cmd+K on web and both
 mobile apps, and the sidebar and mobile list searches, where `searchThreadList` returns one `results` list
 instead of `titleMatches`, so an upstream merge that concatenates the two again fails the type check.
-The open thread stays last in Cmd+K. The server, the `t3_thread_search` tool, and the composer's `@` picker
+The open thread stays last in Cmd+K. Upstream raises one leading message match to the top; the fork ignores
+that mark in thread lists, and in Cmd+K `insertLead` (`threadSearch.ts`) places the match among the threads by
+its date. The server, the `t3_thread_search` tool, and the composer's `@` picker
 keep upstream's rank. Tests: "lists title and message matches together, newest first by the date on the
 row" (`threadSearch.test.ts`), "lists found threads newest first, however well they match"
 (`CommandPalette.logic.test.ts`), "lists title and message matches across shelves by date"
@@ -597,7 +599,8 @@ the stop into a dialog. A result with `stop_reason: "refusal"` fails the run wit
 `SAFEGUARD_STOPPED_ERROR_CODE`, which clients already receive as `lastErrorCode`, so the protocol is unchanged.
 `resolveThreadListStatus` shows it as `action` ("Needs you"), which a visit does not clear, unlike `failed`; settling the thread does.
 `deriveSafeguardStop` (`packages/client-runtime/src/state/threadSafeguardStop.ts`) picks the message to reword and
-the run to fork from, skipping earlier stops. The notice is `SafeguardStopBanner.tsx` on web and
+the run to fork from, skipping earlier stops. It needs `turnItems`, which ChatView's outline leaves out, so
+ChatView reads it through `selectSafeguardStop` (`threadSelections.ts`). The notice is `SafeguardStopBanner.tsx` on web and
 `SafeguardStopCard.tsx` in both mobile apps. The banner's rewind target needs the full timeline rows, not ChatView's
 filtered ones, or a turn that background work started is dropped with the stopped one. `rewindToMessage` became `restoreMessageToDraft`, which a fork calls
 without a rewind. `stableClaudeQueryOptions` drops `switchModelsOnFlag`, so upstream's recorded Claude transcripts keep
@@ -605,6 +608,16 @@ matching. Tests: "reports terminal API failure for safeguard refusal", "stops on
 (`ClaudeAdapter.test.ts`), `threadSafeguardStop.test.ts`, "editing the stopped message keeps the turn a background task
 started before it" (`ChatView.browser.test.tsx`), `SafeguardStopBanner.browser.test.tsx`, "keeps a safeguard stop waiting on the user after the
 thread was opened" (`threadInbox.test.ts`).
+
+## 30. Cursor background commands under an older shell
+
+A hot bundle runs with the native packages of the installed shell, so new code can meet an older `@cursor/sdk`.
+Upstream's SDK 1.7.0 keeps background commands after a run by itself, and its `backgroundShell` hook returns nothing.
+SDK 1.5.5, inside shells built before 2026-12-23, kills a command unless the hook returns `true`, so
+`listenForBackgroundShells` (`CursorAgentSdk.ts`) still answers. Drop this once no installed shell carries 1.5.5.
+Test: "reports only the current agent’s background shell starts and exits in order" (`CursorAgentSdk.test.ts`).
+After a merge that bumps a package from `scripts/lib/cli-external-packages.ts`, check the new code against the
+version in the installed app.
 
 ## Retired fork tests
 
