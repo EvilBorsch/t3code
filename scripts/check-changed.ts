@@ -304,6 +304,7 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
+const BROWSER_TEST = /\.browser\.test\.tsx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github\/scripts\//;
 export const splitTests = (tests: Iterable<string>, platform: NodeJS.Platform) => {
@@ -696,19 +697,22 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(vitestTests.length > 0
-      ? [
-          {
-            ...command(`test (${vitestTests.length} files)`, [
-              "test",
-              "run",
-              "--passWithNoTests",
-              ...vitestTests,
-            ]),
-            serial: true,
-          },
-        ]
-      : []),
+    // Браузерные тесты идут отдельно: в общем прогоне единственный процесс Vite занят остальными
+    // файлами, и страница ждёт свои модули дольше лимита теста.
+    ...[
+      { name: "test", tests: vitestTests.filter((file) => !BROWSER_TEST.test(file)) },
+      { name: "browser test", tests: vitestTests.filter((file) => BROWSER_TEST.test(file)) },
+    ]
+      .filter((group) => group.tests.length > 0)
+      .map((group) => ({
+        ...command(`${group.name} (${group.tests.length} files)`, [
+          "test",
+          "run",
+          "--passWithNoTests",
+          ...group.tests,
+        ]),
+        serial: true,
+      })),
     ...(nodeTests.length > 0
       ? [
           command(`node --test (${nodeTests.length} files)`, [

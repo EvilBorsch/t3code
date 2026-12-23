@@ -35,6 +35,8 @@ is ahead, merge upstream `main` (`git merge upstream/main` on Windows where `ori
 2. **Dropped fork code is listed.** For each file, confirm that upstream replaced those lines on purpose.
 3. **`check:changed` over the whole fork delta**: types, lint, i18n, knip, and every test beside a file the fork changes. That runs
    upstream's tests too, which catches a merge that brings back code upstream deleted.
+   Browser tests run as their own step (fork change in `scripts/check-changed.ts`): next to 140 other files one Vite process serves
+   their modules so slowly that they time out.
 
 `publish-hot-bundle.ts` runs the same check and publishes nothing when it fails (a repeat on the same files is instant). `--skip-checks` is
 only for a dev box whose failures are all listed under _Follow-ups_ as failing there without the fork.
