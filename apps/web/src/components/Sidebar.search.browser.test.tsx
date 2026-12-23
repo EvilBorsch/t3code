@@ -7,6 +7,8 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
+// Маршрут грузит боковую панель лениво, и первая сборка занимает больше лимита теста.
+import "~/components/AppSidebarLayout";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";

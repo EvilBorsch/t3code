@@ -270,7 +270,8 @@ it.each(["image only", "text with an image"] as const)(
     await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
     if (kind === "text with an image") await insertText("Describe this");
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+    // Рядом с другими браузерными файлами отправка картинки занимает больше секунды.
+    await vi.waitFor(() => expect(launch.calls).toHaveLength(1), { timeout: 10_000 });
     await userEvent.keyboard("next draft");
     await expect.element(editor).toHaveTextContent("next draft");
     launch.release();
