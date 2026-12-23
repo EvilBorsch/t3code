@@ -582,6 +582,26 @@ row" (`threadSearch.test.ts`), "lists found threads newest first, however well t
 (`CommandPalette.logic.test.ts`), "lists title and message matches across shelves by date"
 (`threadList.test.ts`).
 
+## 29. Claude's safeguards stop the thread
+
+**Why.** Claude Code answers a safeguard refusal by moving the session to a weaker model and going on.
+The user wants the thread to stop, stand out in the sidebar, and offer to reword the message or move to
+another model.
+
+**What.** `ClaudeSettings.safeguardAction` (`stop` by default, `switchModel` for upstream's behavior) becomes
+the SDK flag setting `switchModelsOnFlag` in `makeClaudeQueryOptions`, above `~/.claude/settings.json` and below
+an explicit `--settings`. `refusal_fallback_prompt` must stay out of `supportedDialogKinds`: declared, it turns
+the stop into a dialog. A result with `stop_reason: "refusal"` fails the run with
+`SAFEGUARD_STOPPED_ERROR_CODE`, which clients already receive as `lastErrorCode`, so the protocol is unchanged.
+`resolveThreadListStatus` shows it as `action` ("Needs you"), which a visit does not clear, unlike `failed`.
+`deriveSafeguardStop` (`packages/client-runtime/src/state/threadSafeguardStop.ts`) picks the message to reword and
+the run to fork from, skipping earlier stops. The notice is `SafeguardStopBanner.tsx` on web and
+`SafeguardStopCard.tsx` in both mobile apps; `rewindToMessage` became `restoreMessageToDraft`, which a fork calls
+without a rewind. `stableClaudeQueryOptions` drops `switchModelsOnFlag`, so upstream's recorded Claude transcripts keep
+matching. Tests: "reports terminal API failure for safeguard refusal", "stops on a safeguard by default"
+(`ClaudeAdapter.test.ts`), `threadSafeguardStop.test.ts`, "keeps a safeguard stop waiting on the user after the
+thread was opened" (`threadInbox.test.ts`).
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.

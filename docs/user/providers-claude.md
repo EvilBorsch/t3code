@@ -44,6 +44,18 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - **Task lists**: Add `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the instance's **Environment → Variables** to show Claude's task list progress in web and desktop threads.
 - **Auto mode**: Uses Claude Code's native auto mode (disabled if `disableAutoMode` is set in Claude's managed, user, or project settings). See [Permission modes](./permission-modes.md).
 
+## When Claude's safeguards flag a message
+
+T3 Code stops the thread instead of letting Claude continue on a fallback model. The thread shows **Needs you** until you act on it, and a notice above the composer offers:
+
+- **Edit message** (web and desktop): Rewinds the thread to before the message and puts it back in the composer.
+- **Edit in a fork**: Forks the thread from the previous answer and puts the message, unsent, in the fork's composer. Mobile copies the text without attachments.
+- **Switch model**: Opens the model picker, including other providers. Your next message continues the thread there.
+
+To let Claude switch models on its own, set **When safeguards flag a message** to **Switch to a fallback model** in the Claude instance settings. This setting overrides `switchModelsOnFlag` in Claude's own user and project settings. A `--settings` launch argument that sets it wins over both.
+
+While the thread stops on a flag, a Claude subagent whose message is flagged fails instead of switching models.
+
 ## Skills and MCP sign-in
 
 - **Skills**: Loaded from `<CLAUDE_CONFIG_DIR>/skills`, the project's `.claude/skills` (config dir wins on name collisions), and enabled Claude plugins (e.g. `plugin:review`). Invoke via `$`. Send `disable-model-invocation` skills one per message.

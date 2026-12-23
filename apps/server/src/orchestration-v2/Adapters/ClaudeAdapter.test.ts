@@ -43,6 +43,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  SAFEGUARD_STOPPED_ERROR_CODE,
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -768,6 +769,24 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(options.permissionMode, expected);
     assert.isUndefined(options.extraArgs?.["permission-mode"]);
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
+  });
+
+  it.each([
+    ["stops on a safeguard by default", "stop", undefined, false],
+    ["switches models when the instance asks for it", "switchModel", undefined, true],
+    ["keeps an explicit --settings value", "stop", { switchModelsOnFlag: true }, true],
+  ] as const)("%s", (_name, safeguardAction, sdkSettings, expected) => {
+    assert.equal(DEFAULT_CLAUDE_SETTINGS.safeguardAction, "stop");
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-safeguard",
+      resume: false,
+      cwd: "/workspace",
+      t3Tools: t3AgentTools(undefined),
+      settings: { ...DEFAULT_CLAUDE_SETTINGS, safeguardAction },
+      ...(sdkSettings === undefined ? {} : { sdkSettings }),
+    });
+    assert.deepInclude(options.settings, { switchModelsOnFlag: expected });
   });
 
   it("passes workspace folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
@@ -6378,6 +6397,17 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       expectedCode: "api_error_400",
     },
     {
+      name: "safeguard refusal",
+      isError: true,
+      result: "API Error: Opus 5.6's safeguards flagged this session.",
+      apiErrorStatus: undefined,
+      terminalReason: "api_error" as const,
+      stopReason: "refusal",
+      expected: "API Error: Opus 5.6's safeguards flagged this session.",
+      expectedClass: "provider_error" as const,
+      expectedCode: SAFEGUARD_STOPPED_ERROR_CODE,
+    },
+    {
       name: "success-shaped result with api_error terminalReason",
       isError: false,
       result: "Provider failure details.",
@@ -6413,6 +6443,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           ...(row.terminalReason === undefined ? {} : { terminalReason: row.terminalReason }),
           ...(row.apiErrorStatus === undefined ? {} : { apiErrorStatus: row.apiErrorStatus }),
           ...("errors" in row ? { errors: row.errors } : {}),
+          ...("stopReason" in row ? { stopReason: row.stopReason } : {}),
         }),
       );
       const terminal = yield* h.awaitTerminal(1);

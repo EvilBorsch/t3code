@@ -138,6 +138,7 @@ import {
   resolveThreadSwipeButtons,
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
+import { isSafeguardStopped } from "@t3tools/client-runtime/state/thread-status";
 import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
 import { threadCanArchive } from "../home/threadArchive";
 import {
@@ -2370,8 +2371,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
     },
   };
+  const safeguardStopped = isSafeguardStopped(thread.runtime);
   const showsError =
-    (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
+    (rawStatus === "failed" || rawStatus === "limited" || safeguardStopped) &&
+    Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
@@ -2452,7 +2455,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               text: thread.runtime?.lastError ?? "",
               className: selected
                 ? selectedThreadRowColors.mutedForegroundClassName
-                : status === "limited"
+                : status === "limited" || safeguardStopped
                   ? "text-warning-foreground"
                   : "text-danger-foreground",
             }

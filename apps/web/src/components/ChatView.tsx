@@ -48,7 +48,10 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
+import { safeguardStopBannerItem } from "./chat/SafeguardStopBanner";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import { deriveSafeguardStop } from "@t3tools/client-runtime/state/thread-safeguard-stop";
+import { isSafeguardStopped } from "@t3tools/client-runtime/state/thread-status";
 import {
   isThreadEnvironmentLocked,
   resolveDraftHeroState,
@@ -203,6 +206,7 @@ import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
+  deriveRevertTurnCountByUserMessageId,
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
   deriveActiveWorkStartedAt,
@@ -1346,8 +1350,13 @@ export default function ChatView(props: ChatViewProps) {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
+  const safeguardStop =
+    serverProjection !== null && isSafeguardStopped(serverRuntime)
+      ? deriveSafeguardStop(serverProjection)
+      : null;
   const timelineThreadError =
-    limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
+    (limitRecoveryRun !== null || safeguardStop !== null) &&
+    visibleThreadError === serverRuntime?.lastError
       ? null
       : visibleThreadError;
 
@@ -3180,6 +3189,38 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const canForkInView = !embedded || sideThreadKind === "side-chat";
+  const openModelPickerStable = useStableCallback(() => composerRef.current?.openModelPicker());
+  const safeguardStopBanner = (() => {
+    if (safeguardStop === null) return null;
+    const { message, forkFrom } = safeguardStop;
+    const canAct = canOperateThread && !activeEnvironmentUnavailable;
+    const revertTurnCount =
+      message !== null && canAct && supportsConversationRollback
+        ? deriveRevertTurnCountByUserMessageId({
+            timelineEntries,
+            checkpoints: turnDiffSummaries,
+            historyGaps: serverThreadHistory.gaps,
+            threadStartCheckpointAvailable,
+            availableRevertTurnCounts,
+          }).get(message.id)
+        : undefined;
+    return safeguardStopBannerItem(
+      {
+        stop: safeguardStop,
+        onEditMessage:
+          message === null || revertTurnCount === undefined
+            ? null
+            : () => onRevertTimelineTurnStable(revertTurnCount, message.id),
+        onEditInFork:
+          message === null || forkFrom === null || !canAct || !canForkInView
+            ? null
+            : () => void onForkFromRunStable({ ...forkFrom, draftMessageId: message.id }),
+        onSwitchModel: canAct ? openModelPickerStable : null,
+      },
+      messages,
+    );
+  })();
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -3231,6 +3272,7 @@ export default function ChatView(props: ChatViewProps) {
           ]
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
+    const safeguardStopItems = safeguardStopBanner === null ? [] : [safeguardStopBanner];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
     );
@@ -3255,6 +3297,7 @@ export default function ChatView(props: ChatViewProps) {
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
+        ...safeguardStopItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
@@ -3268,6 +3311,7 @@ export default function ChatView(props: ChatViewProps) {
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
+      ...safeguardStopItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
@@ -3552,7 +3596,6 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
-  const canForkInView = !embedded || sideThreadKind === "side-chat";
   const forkEnabled = Boolean(
     activeThread &&
     canRunThreadCommand &&

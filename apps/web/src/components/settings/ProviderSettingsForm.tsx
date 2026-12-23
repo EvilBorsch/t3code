@@ -111,6 +111,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
+  ["When safeguards flag a message", msg("When safeguards flag a message")],
   ["Sign-in method", msg("Sign-in method")],
   ["API key", msg("API key")],
   ["GCP project", msg("GCP project")],
@@ -160,6 +161,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
     msg(
       "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+    ),
+  ],
+  [
+    "Stop the thread so you can edit the message or pick another model, or let Claude continue on a fallback model.",
+    msg(
+      "Stop the thread so you can edit the message or pick another model, or let Claude continue on a fallback model.",
     ),
   ],
   [
@@ -250,6 +257,8 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Before the cache expires (beta)", msg("Before the cache expires (beta)")],
   ["Never", msg({ context: "option, never compact idle threads" })`Never`],
   ["Use default", msg("Use default")],
+  ["Stop and ask me", msg("Stop and ask me")],
+  ["Switch to a fallback model", msg("Switch to a fallback model")],
   ["Google account", msg("Google account")],
   ["Gemini API key", msg("Gemini API key")],
   ["Local command", msg("Local command")],

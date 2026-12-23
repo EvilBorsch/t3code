@@ -7,6 +7,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
+  isSafeguardStopped,
   resolveThreadListStatus,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
@@ -1344,6 +1345,15 @@ export function resolveThreadStatusPill(input: {
     pulse: false,
   };
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+
+  if (isSafeguardStopped(thread.runtime)) {
+    return {
+      label: msg("Needs you"),
+      colorClass: "text-indigo-600 dark:text-indigo-300/90",
+      dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+      pulse: false,
+    };
+  }
 
   // A failed run goes to the inbox even while background work holds the thread.
   if (hasUnseenRunFailure(thread)) {

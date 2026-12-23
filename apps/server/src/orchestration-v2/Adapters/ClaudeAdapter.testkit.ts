@@ -438,13 +438,17 @@ async function waitForReplayDelay(afterMs: number, signal: AbortSignal): Promise
 function stableClaudeQueryOptions(
   options: ClaudeAdapter.ClaudeAgentSdkQueryOptions,
 ): ClaudeAdapter.ClaudeAgentSdkQueryOptions {
+  // Записи апстрима не знают о флаге форка; его значение проверяет ClaudeAdapter.test.ts.
+  const { switchModelsOnFlag: _switchModelsOnFlag, ...recordedSettings } =
+    typeof options.settings === "object" ? options.settings : {};
+  const settings = typeof options.settings === "object" ? recordedSettings : options.settings;
   const stable = {
     model: options.model,
     tools: options.tools,
     permissionMode: options.permissionMode,
     ...(options.allowedTools === undefined ? {} : { allowedTools: options.allowedTools }),
     ...(options.disallowedTools === undefined ? {} : { disallowedTools: options.disallowedTools }),
-    ...(options.settings === undefined ? {} : { settings: options.settings }),
+    ...(settings === undefined ? {} : { settings }),
     ...(options.allowDangerouslySkipPermissions === true
       ? { allowDangerouslySkipPermissions: true }
       : {}),

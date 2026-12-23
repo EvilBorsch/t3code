@@ -1,4 +1,10 @@
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { SAFEGUARD_STOPPED_ERROR_CODE } from "@t3tools/contracts";
+
+import {
+  resolveThreadConnectionStatus,
+  type EnvironmentThreadShell,
+  type ThreadStructureRuntime,
+} from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -82,6 +88,13 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
   return null;
 }
 
+/** Ход остановила защита Claude: дальше решает только пользователь. */
+export function isSafeguardStopped(
+  runtime: Pick<ThreadStructureRuntime, "status" | "lastErrorCode"> | null | undefined,
+): boolean {
+  return runtime?.status === "failed" && runtime.lastErrorCode === SAFEGUARD_STOPPED_ERROR_CODE;
+}
+
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
   const request = resolveThreadRequest(thread);
   if (request) return request;
@@ -103,6 +116,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
     return "waiting";
   }
   if (thread.remoteWorking) return "working";
+  if (isSafeguardStopped(thread.runtime)) return "action";
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }

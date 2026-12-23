@@ -564,6 +564,8 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
 });
 
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
+/** Защита Claude отклонила ход, и T3 Code остановился вместо смены модели. */
+export const SAFEGUARD_STOPPED_ERROR_CODE = "t3_safeguard_stopped";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
   "This thread's workspace folder no longer exists or is not a directory: ";

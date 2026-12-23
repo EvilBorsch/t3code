@@ -35,6 +35,7 @@ import {
   type ThreadListThreadRow,
   type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
+import { isSafeguardStopped } from "@t3tools/client-runtime/state/thread-status";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
@@ -805,13 +806,14 @@ function threadCardError(
 ) {
   const rawStatus = resolveThreadListStatus(thread);
   const text = thread.runtime?.lastError;
-  return (rawStatus === "failed" || rawStatus === "limited") && text
+  const safeguardStopped = isSafeguardStopped(thread.runtime);
+  return (rawStatus === "failed" || rawStatus === "limited" || safeguardStopped) && text
     ? {
         text,
         color:
           tone.status !== null
             ? tone.muted
-            : status === "limited"
+            : status === "limited" || safeguardStopped
               ? theme.warningForeground
               : theme.danger,
       }

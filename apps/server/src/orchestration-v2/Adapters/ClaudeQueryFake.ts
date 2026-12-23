@@ -218,6 +218,7 @@ export const ClaudeSdkFrames = {
       readonly errors?: ReadonlyArray<string>;
       readonly apiErrorStatus?: number;
       readonly terminalReason?: SDKResultMessage["terminal_reason"] | null;
+      readonly stopReason?: string;
       readonly usage?: Record<string, unknown>;
       readonly modelUsage?: SDKResultMessage["modelUsage"];
       readonly userMessageUuid?: string;
@@ -233,7 +234,7 @@ export const ClaudeSdkFrames = {
       is_error: o.isError ?? false,
       num_turns: o.numTurns ?? 1,
       result: o.result ?? "Done.",
-      stop_reason: "end_turn",
+      stop_reason: o.stopReason ?? "end_turn",
       total_cost_usd: o.totalCostUsd ?? 0,
       usage: o.usage ?? DEFAULT_USAGE,
       modelUsage: o.modelUsage ?? {},

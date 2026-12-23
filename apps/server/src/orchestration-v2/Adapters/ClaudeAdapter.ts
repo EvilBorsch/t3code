@@ -165,6 +165,7 @@ import {
   type ProviderThreadId,
   type RunId,
   type ResolvedMcpServer,
+  SAFEGUARD_STOPPED_ERROR_CODE,
   type ThreadId,
   resolveIdleCompaction,
 } from "@t3tools/contracts";
@@ -2964,16 +2965,21 @@ export function makeClaudeQueryOptions(input: {
     ? { resume: input.nativeThreadId }
     : { sessionId: input.nativeThreadId };
   const selectedTools = input.tools ?? CLAUDE_CODE_PRESET_TOOLS;
-  const selectionSettings =
-    Object.keys(compiledSelection.settings).length === 0
-      ? undefined
-      : (compiledSelection.settings as ClaudeSdkSettings);
+  const hasSelectionSettings = Object.keys(compiledSelection.settings).length > 0;
+  const mergedSettings = {
+    // Флаговый слой SDK выше settings.json, поэтому решает настройка T3; явный --settings важнее неё.
+    ...(input.settings === undefined
+      ? {}
+      : { switchModelsOnFlag: input.settings.safeguardAction === "switchModel" }),
+    ...(typeof input.sdkSettings === "object" ? input.sdkSettings : {}),
+    ...compiledSelection.settings,
+  } as ClaudeSdkSettings;
   const querySettings =
-    selectionSettings === undefined
+    typeof input.sdkSettings === "string" && !hasSelectionSettings
       ? input.sdkSettings
-      : typeof input.sdkSettings === "object" && input.sdkSettings !== null
-        ? ({ ...input.sdkSettings, ...selectionSettings } as ClaudeSdkSettings)
-        : selectionSettings;
+      : Object.keys(mergedSettings).length === 0
+        ? undefined
+        : mergedSettings;
   const autoCompactWindow =
     input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
       ? undefined
@@ -5861,9 +5867,11 @@ function providerFailureFromResult(
   return makeProviderFailure({
     message: listedError ?? structuredError ?? failureHint ?? message.result,
     code:
-      apiErrorStatus === null
-        ? (message.terminal_reason ?? "sdk_result_error")
-        : `api_error_${apiErrorStatus}`,
+      message.is_error && message.stop_reason === "refusal"
+        ? SAFEGUARD_STOPPED_ERROR_CODE
+        : apiErrorStatus === null
+          ? (message.terminal_reason ?? "sdk_result_error")
+          : `api_error_${apiErrorStatus}`,
     class: failureClass,
     retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
     resetAt: resetAt ?? null,

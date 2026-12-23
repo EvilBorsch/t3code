@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { MessageDraft } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type OrchestrationV2ProjectedTurnItem,
@@ -15,6 +16,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { m as mNow } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { restoreComposerDraft } from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   environmentThreadDetails,
@@ -124,7 +126,16 @@ function ForkButtonAction(props: {
 export function useForkFromRun(threadRef: ScopedThreadRef) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [busy, setBusy] = useState(false);
-  const fork = async ({ sourceThreadId, runId }: { sourceThreadId: ThreadId; runId: RunId }) => {
+  const fork = async ({
+    sourceThreadId,
+    runId,
+    draft,
+  }: {
+    sourceThreadId: ThreadId;
+    runId: RunId;
+    /** Останется неотправленным в поле ввода форка. */
+    draft?: MessageDraft;
+  }) => {
     if (busy) return;
     const { environmentId } = threadRef;
     const targetThreadId = ThreadId.make(randomUUID());
@@ -155,6 +166,9 @@ export function useForkFromRun(threadRef: ScopedThreadRef) {
         mNow(msg("Reconnect and check the thread list before trying again.")),
       );
       return;
+    }
+    if (draft !== undefined) {
+      restoreComposerDraft(`${environmentId}:${targetThreadId}`, draft.text, draft.records);
     }
     const ready = await waitForThreadShell({ environmentId, threadId: targetThreadId });
     setBusy(false);

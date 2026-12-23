@@ -191,6 +191,7 @@ import {
   TimelineEntry,
   type TimelineRow,
 } from "./Timeline.tsx";
+import { SafeguardStopCard } from "./SafeguardStopCard.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
   syncWorktreeSetupDetails,
@@ -1246,6 +1247,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             thread={shell}
             environmentId={environmentId}
           />
+        ) : null}
+        {shell ? (
+          <SafeguardStopCard thread={shell} threadRef={threadRef} canOperate={canOperate} />
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />
         {guestShare !== null ? (

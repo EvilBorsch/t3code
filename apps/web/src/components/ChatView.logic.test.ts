@@ -1,7 +1,7 @@
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
-import { rewindToMessage } from "./chat/chatViewSend";
+import { restoreMessageToDraft } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   environmentContextReference,
@@ -498,7 +498,7 @@ describe("waitForRevertedMessage", () => {
       { kind: "review-comment", contextId: review.contextId, label: review.label },
     ]).trim();
 
-    const result = await rewindToMessage({
+    const result = await restoreMessageToDraft({
       message: {
         id: messageId,
         role: "user",
@@ -510,30 +510,32 @@ describe("waitForRevertedMessage", () => {
         context: { version: 1, records: [mentioned, machine, excerpt, review] },
       },
       environmentId: threadRef.environmentId,
-      routeThreadRef: threadRef,
       threadId: threadRef.threadId,
-      turnCount: 1,
-      restoreFiles: false,
-      checkpoint: undefined,
       draftTarget: threadRef,
       composerHasPendingAttachments: false,
       createAssetUrl: async () => {
         throw new Error("No attachment expected");
       },
-      revertThreadCheckpoint: async () => {
-        appAtomRegistry.set(state, {
-          data: Option.some({
-            ...projection,
-            providerThreads: projection.providerThreads.map((providerThread) => ({
-              ...providerThread,
-              lastRunOrdinal: 1,
-            })),
-            runs: projection.runs.map((run) =>
-              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-            ),
-          }),
-        });
-        return AsyncResult.success(undefined);
+      rewind: {
+        routeThreadRef: threadRef,
+        turnCount: 1,
+        restoreFiles: false,
+        checkpoint: undefined,
+        revertThreadCheckpoint: async () => {
+          appAtomRegistry.set(state, {
+            data: Option.some({
+              ...projection,
+              providerThreads: projection.providerThreads.map((providerThread) => ({
+                ...providerThread,
+                lastRunOrdinal: 1,
+              })),
+              runs: projection.runs.map((run) =>
+                run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+              ),
+            }),
+          });
+          return AsyncResult.success(undefined);
+        },
       },
     });
 

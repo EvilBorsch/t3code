@@ -1,4 +1,10 @@
-import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  RunId,
+  SAFEGUARD_STOPPED_ERROR_CODE,
+  ThreadId,
+} from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -6,7 +12,7 @@ import {
   isThreadWorking,
   sortInboxThreadsByReturn,
 } from "./threadInbox.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -234,6 +240,35 @@ describe("resolveThreadListStatus", () => {
         runtime,
       }),
     ).toBe("approval");
+  });
+
+  it("keeps a safeguard stop waiting on the user after the thread was opened", () => {
+    const completedAt = "2026-03-09T10:00:00.000Z";
+    const stopped = {
+      ...idle,
+      runtime: {
+        ...runtime,
+        status: "failed" as const,
+        lastErrorClass: "provider_error" as const,
+        lastErrorCode: SAFEGUARD_STOPPED_ERROR_CODE,
+      },
+      latestRun: {
+        runId: RunId.make("run"),
+        status: "failed" as const,
+        requestedAt: completedAt,
+        startedAt: completedAt,
+        completedAt,
+        assistantMessageId: null,
+      },
+      lastVisitedAt: "2026-03-09T11:00:00.000Z",
+    };
+    expect(resolveThreadListRowStatus(stopped)).toBe("action");
+    expect(
+      resolveThreadListRowStatus({
+        ...stopped,
+        runtime: { ...stopped.runtime, lastErrorCode: "api_error" },
+      }),
+    ).toBe("ready");
   });
 
   it("reports worktree setup as preparing, and failed only while the latest run failed", () => {

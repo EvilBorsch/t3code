@@ -110,6 +110,7 @@ import {
 } from "../Icons";
 import {
   hasUnseenCompletion,
+  isSafeguardStopped,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
   type ThreadListStatus,
@@ -479,14 +480,18 @@ function SidebarThreadTooltip({
           <div
             className={cn(
               "flex min-w-0 items-center gap-2",
-              thread.runtime.lastErrorClass === "usage_limit" ? "text-warning" : "text-error",
+              thread.runtime.lastErrorClass === "usage_limit" || isSafeguardStopped(thread.runtime)
+                ? "text-warning"
+                : "text-error",
             )}
           >
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
               {thread.runtime.lastErrorClass === "usage_limit"
                 ? gt`Usage limit reached`
-                : gt`Error occurred`}
+                : isSafeguardStopped(thread.runtime)
+                  ? gt`Stopped by Claude's safeguards`
+                  : gt`Error occurred`}
             </div>
           </div>
         ) : null}

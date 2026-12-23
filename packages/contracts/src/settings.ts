@@ -857,6 +857,14 @@ const InstanceIdleCompaction = Schema.Literals(
   INSTANCE_IDLE_COMPACTION_MODES.map((mode) => mode.value),
 );
 
+const CLAUDE_SAFEGUARD_ACTIONS = [
+  { value: "stop", label: "Stop and ask me" },
+  { value: "switchModel", label: "Switch to a fallback model" },
+] as const;
+const ClaudeSafeguardAction = Schema.Literals(
+  CLAUDE_SAFEGUARD_ACTIONS.map((action) => action.value),
+);
+
 export const ClaudeSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
@@ -921,9 +929,29 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    safeguardAction: ClaudeSafeguardAction.pipe(
+      Schema.withDecodingDefault(Effect.succeed("stop" as const)),
+      Schema.annotateKey({
+        title: "When safeguards flag a message",
+        description:
+          "Stop the thread so you can edit the message or pick another model, or let Claude continue on a fallback model.",
+        providerSettingsForm: {
+          control: "select",
+          options: CLAUDE_SAFEGUARD_ACTIONS,
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
   },
   {
-    order: ["binaryPath", "homePath", "autoCompactWindow", "idleCompaction", "launchArgs"],
+    order: [
+      "binaryPath",
+      "homePath",
+      "autoCompactWindow",
+      "idleCompaction",
+      "safeguardAction",
+      "launchArgs",
+    ],
   },
 );
 export type ClaudeSettings = typeof ClaudeSettings.Type;

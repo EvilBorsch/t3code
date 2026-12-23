@@ -600,6 +600,10 @@
       "types": "./src/state/threadSelection.ts",
       "default": "./src/state/threadSelection.ts"
     },
+    "./state/thread-safeguard-stop": {
+      "types": "./src/state/threadSafeguardStop.ts",
+      "default": "./src/state/threadSafeguardStop.ts"
+    },
     "./state/thread-status": {
       "types": "./src/state/threadStatus.ts",
       "default": "./src/state/threadStatus.ts"

@@ -175,40 +175,42 @@ export async function startFanoutThread(input: {
 }
 
 /**
- * Reverts the thread to before `message` and puts that message's text, mentions
- * and attachments back in the composer draft. Returns the restored prompt, or the
- * error to show; on error the draft is untouched.
+ * Puts a sent message's text, mentions and attachments back in the composer draft,
+ * first reverting the thread to before it when `rewind` is given. Returns the restored
+ * prompt, or the error to show; on error the draft is untouched.
  */
-export async function rewindToMessage(input: {
+export async function restoreMessageToDraft(input: {
   readonly message: ChatMessage;
   readonly environmentId: EnvironmentId;
-  readonly routeThreadRef: ScopedThreadRef;
   readonly threadId: ThreadId;
-  readonly turnCount: number;
-  readonly restoreFiles: boolean;
-  readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly composerHasPendingAttachments: boolean;
   readonly createAssetUrl: Parameters<
     typeof prepareRevertedMessageAttachments
   >[0]["createAssetUrl"];
-  readonly revertThreadCheckpoint: (value: {
-    environmentId: EnvironmentId;
-    input: {
-      commandId: CommandId;
-      threadId: ThreadId;
-      turnCount: number;
-      restoreFiles: boolean;
-      checkpointId?: string;
-      scopeId?: string;
-    };
-  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly rewind: {
+    readonly routeThreadRef: ScopedThreadRef;
+    readonly turnCount: number;
+    readonly restoreFiles: boolean;
+    readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
+    readonly revertThreadCheckpoint: (value: {
+      environmentId: EnvironmentId;
+      input: {
+        commandId: CommandId;
+        threadId: ThreadId;
+        turnCount: number;
+        restoreFiles: boolean;
+        checkpointId?: string;
+        scopeId?: string;
+      };
+    }) => Promise<AtomCommandResult<unknown, unknown>>;
+  } | null;
 }): Promise<
   | { readonly error: string; readonly prompt?: never }
   | { readonly error: null; readonly prompt: string }
 > {
   const m = await getMessages();
-  const { message, environmentId, draftTarget } = input;
+  const { message, environmentId, draftTarget, rewind } = input;
   try {
     if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
@@ -232,26 +234,29 @@ export async function rewindToMessage(input: {
       );
     }
     const commandId = CommandId.make(randomUUID());
-    const unrestored = await waitForRevertedMessage(
-      input.routeThreadRef,
-      input.turnCount,
-      commandId,
-      async () => {
-        const result = await input.revertThreadCheckpoint({
-          environmentId,
-          input: {
+    const unrestored =
+      rewind === null
+        ? []
+        : await waitForRevertedMessage(
+            rewind.routeThreadRef,
+            rewind.turnCount,
             commandId,
-            threadId: input.threadId,
-            turnCount: input.turnCount,
-            restoreFiles: input.restoreFiles,
-            ...(input.checkpoint === undefined
-              ? {}
-              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
-          },
-        });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      },
-    );
+            async () => {
+              const result = await rewind.revertThreadCheckpoint({
+                environmentId,
+                input: {
+                  commandId,
+                  threadId: input.threadId,
+                  turnCount: rewind.turnCount,
+                  restoreFiles: rewind.restoreFiles,
+                  ...(rewind.checkpoint === undefined
+                    ? {}
+                    : { checkpointId: rewind.checkpoint.id, scopeId: rewind.checkpoint.scopeId }),
+                },
+              });
+              if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+            },
+          );
     if (unrestored.length > 0) {
       toastManager.add({
         type: "warning",

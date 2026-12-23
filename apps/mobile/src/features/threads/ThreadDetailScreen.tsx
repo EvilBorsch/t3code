@@ -25,6 +25,7 @@ import {
 } from "../../state/entities";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
+import { SafeguardStopCard } from "./SafeguardStopCard";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
@@ -2073,6 +2074,12 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                    />
+                    <SafeguardStopCard
+                      thread={props.selectedThread}
+                      environmentId={props.environmentId}
+                      draftKey={props.composerDraftKey ?? selectedThreadKey}
+                      canOperateThread={props.canOperateThread}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

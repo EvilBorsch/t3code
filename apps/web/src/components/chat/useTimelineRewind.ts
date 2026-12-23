@@ -31,10 +31,11 @@ import { waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
 import { readEnvironmentScope } from "../../state/session";
+import { toastManager } from "../ui/toast";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { rewindToMessage } from "./chatViewSend";
+import { restoreMessageToDraft } from "./chatViewSend";
 import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
@@ -147,19 +148,21 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
     setThreadError(activeThread.id, null);
-    const rewind = await rewindToMessage({
+    const rewind = await restoreMessageToDraft({
       message,
       environmentId,
-      routeThreadRef,
       threadId: activeThread.id,
-      turnCount,
-      restoreFiles,
-      // Keep the live checkpoint identity when command context refetches a bounded window.
-      checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
       composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
       createAssetUrl: createAttachmentAssetUrl,
-      revertThreadCheckpoint,
+      rewind: {
+        routeThreadRef,
+        turnCount,
+        restoreFiles,
+        // Keep the live checkpoint identity when command context refetches a bounded window.
+        checkpoint: findRevertCheckpoint(serverProjection, turnCount),
+        revertThreadCheckpoint,
+      },
     });
     useComposerDraftStore.setState((store) => {
       const remaining = new Set(store.rewindingThreadKeys);
@@ -188,6 +191,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const onForkFromRun = async (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
+    /** Сообщение, которое останется неотправленным в поле ввода форка. */
+    readonly draftMessageId?: MessageId;
   }) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
@@ -223,6 +228,25 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         ),
       );
       return;
+    }
+    const draftMessage = timelineMessages.find((message) => message.id === input.draftMessageId);
+    if (draftMessage !== undefined) {
+      const restored = await restoreMessageToDraft({
+        message: draftMessage,
+        environmentId,
+        threadId: targetThreadId,
+        draftTarget: targetThreadRef,
+        composerHasPendingAttachments: false,
+        createAssetUrl: createAttachmentAssetUrl,
+        rewind: null,
+      });
+      if (restored.error !== null) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not copy the message to the fork")),
+          description: restored.error,
+        });
+      }
     }
     // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
     if (router.latestLocation.pathname !== sourcePathname) return;
