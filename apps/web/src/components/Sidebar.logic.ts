@@ -7,10 +7,10 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
-  isSafeguardStopped,
   resolveThreadListStatus,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
+  waitsOnSafeguardStop,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
@@ -901,6 +901,7 @@ type ThreadStatusInput = Pick<
     | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
+  settledOverride?: SidebarThreadSummary["settledOverride"] | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -1346,7 +1347,7 @@ export function resolveThreadStatusPill(input: {
   };
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
 
-  if (isSafeguardStopped(thread.runtime)) {
+  if (waitsOnSafeguardStop(thread)) {
     return {
       label: msg("Needs you"),
       colorClass: "text-indigo-600 dark:text-indigo-300/90",

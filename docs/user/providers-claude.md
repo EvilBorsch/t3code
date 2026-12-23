@@ -46,10 +46,10 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 ## When Claude's safeguards flag a message
 
-T3 Code stops the thread instead of letting Claude continue on a fallback model. The thread shows **Needs you** until you act on it, and a notice above the composer offers:
+T3 Code stops the thread instead of letting Claude continue on a fallback model. The thread shows **Needs you** until it continues, rewinds, or is settled, and a notice above the composer offers:
 
 - **Edit message** (web and desktop): Rewinds the thread to before the message and puts it back in the composer.
-- **Edit in a fork**: Forks the thread from the previous answer and puts the message, unsent, in the fork's composer. Mobile copies the text without attachments.
+- **Edit in a fork**: Forks the thread from the previous answer and puts the message, unsent, in the fork's composer. The original thread keeps its **Needs you**. Mobile copies the text without attachments.
 - **Switch model**: Opens the model picker, including other providers. Your next message continues the thread there.
 
 To let Claude switch models on its own, set **When safeguards flag a message** to **Switch to a fallback model** in the Claude instance settings. This setting overrides `switchModelsOnFlag` in Claude's own user and project settings. A `--settings` launch argument that sets it wins over both.

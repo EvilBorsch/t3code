@@ -35,6 +35,7 @@ export type ThreadListStatusInput = Pick<
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
@@ -95,6 +96,13 @@ export function isSafeguardStopped(
   return runtime?.status === "failed" && runtime.lastErrorCode === SAFEGUARD_STOPPED_ERROR_CODE;
 }
 
+/** Остановка ждёт пользователя, пока он не продолжит тред или не уберёт его в Settled. */
+export function waitsOnSafeguardStop(
+  thread: Pick<ThreadListStatusInput, "runtime" | "settledOverride">,
+): boolean {
+  return thread.settledOverride !== "settled" && isSafeguardStopped(thread.runtime);
+}
+
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
   const request = resolveThreadRequest(thread);
   if (request) return request;
@@ -116,7 +124,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
     return "waiting";
   }
   if (thread.remoteWorking) return "working";
-  if (isSafeguardStopped(thread.runtime)) return "action";
+  if (waitsOnSafeguardStop(thread)) return "action";
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }

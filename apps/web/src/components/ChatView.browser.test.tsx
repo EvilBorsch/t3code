@@ -5,9 +5,12 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  CheckpointRef,
   MessageId,
+  NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2TurnItem,
   RunId,
   ThreadId,
   WS_METHODS,
@@ -22,6 +25,7 @@ import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -48,6 +52,7 @@ import {
   addPreparingComposerImages,
   removePreparingComposerImages,
 } from "~/components/chat/preparingComposerImages";
+import { safeguardStopBannerItem } from "~/components/chat/SafeguardStopBanner";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -1600,4 +1605,82 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+/** Ход, который начала фоновая задача: сообщения пользователя в нём нет. */
+function toNotification({
+  messageId: _messageId,
+  text: _text,
+  attachments: _attachments,
+  inputIntent: _inputIntent,
+  createdBy: _createdBy,
+  creationSource: _creationSource,
+  ...item
+}: Extract<OrchestrationV2TurnItem, { type: "user_message" }>): OrchestrationV2TurnItem {
+  return {
+    ...item,
+    type: "notification",
+    source: { kind: "delegated_task", taskIds: [NodeId.make("task")] },
+    outcome: "unknown",
+    summary: "Background task finished",
+  };
+}
+
+it("editing the stopped message keeps the turn a background task started before it", async () => {
+  const history = threadWithHistory("safeguard-stop", 3);
+  const thread = {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "user_message" && item.runId === history.runs[1]!.id
+        ? toNotification(item)
+        : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
+
+  const onEdit = vi.fn();
+  await using _banner = await render(
+    <div role="alert">
+      {
+        safeguardStopBannerItem(
+          {
+            stop: { runId: thread.runs[2]!.id, message: null, forkFrom: null },
+            editMessage: {
+              threadRef: scopeThreadRef(ENVIRONMENT_ID, thread.id),
+              messageId: thread.runs[2]!.userMessageId,
+              checkpoints: {
+                checkpoints: thread.runs.slice(0, 2).map((run) => ({
+                  runId: run.id,
+                  checkpointTurnCount: run.ordinal,
+                  checkpointRef: CheckpointRef.make(`checkpoint-${run.ordinal}`),
+                  status: "ready",
+                  files: [],
+                  assistantMessageId: null,
+                  completedAt: "2026-12-23T10:00:00.000Z",
+                })),
+                threadStartCheckpointAvailable: true,
+              },
+              onEdit,
+            },
+            onEditInFork: null,
+            onSwitchModel: null,
+          },
+          mSource,
+        ).actions
+      }
+    </div>,
+  );
+  await page.getByRole("alert").getByRole("button", { name: "Edit message" }).click();
+
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith(2, thread.runs[2]!.userMessageId);
 });

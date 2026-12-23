@@ -263,6 +263,7 @@ describe("resolveThreadListStatus", () => {
       lastVisitedAt: "2026-03-09T11:00:00.000Z",
     };
     expect(resolveThreadListRowStatus(stopped)).toBe("action");
+    expect(resolveThreadListRowStatus({ ...stopped, settledOverride: "settled" })).toBe("ready");
     expect(
       resolveThreadListRowStatus({
         ...stopped,

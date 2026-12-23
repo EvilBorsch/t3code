@@ -206,7 +206,6 @@ import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
-  deriveRevertTurnCountByUserMessageId,
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
   deriveActiveWorkStartedAt,
@@ -3193,29 +3192,32 @@ export default function ChatView(props: ChatViewProps) {
   const openModelPickerStable = useStableCallback(() => composerRef.current?.openModelPicker());
   const safeguardStopBanner = (() => {
     if (safeguardStop === null) return null;
-    const { message, forkFrom } = safeguardStop;
+    const { forkFrom } = safeguardStop;
     const canAct = canOperateThread && !activeEnvironmentUnavailable;
-    const revertTurnCount =
-      message !== null && canAct && supportsConversationRollback
-        ? deriveRevertTurnCountByUserMessageId({
-            timelineEntries,
-            checkpoints: turnDiffSummaries,
-            historyGaps: serverThreadHistory.gaps,
-            threadStartCheckpointAvailable,
-            availableRevertTurnCounts,
-          }).get(message.id)
-        : undefined;
+    const message = canAct
+      ? timelineMessages.find((candidate) => candidate.id === safeguardStop.message?.id)
+      : undefined;
     return safeguardStopBannerItem(
       {
         stop: safeguardStop,
-        onEditMessage:
-          message === null || revertTurnCount === undefined
+        editMessage:
+          message === undefined || !supportsConversationRollback
             ? null
-            : () => onRevertTimelineTurnStable(revertTurnCount, message.id),
+            : {
+                threadRef: routeThreadDetailRef,
+                messageId: message.id,
+                checkpoints: {
+                  checkpoints: turnDiffSummaries,
+                  historyGaps: serverThreadHistory.gaps,
+                  threadStartCheckpointAvailable,
+                  availableRevertTurnCounts,
+                },
+                onEdit: (turnCount, messageId) => onRevertTimelineTurnStable(turnCount, messageId),
+              },
         onEditInFork:
-          message === null || forkFrom === null || !canAct || !canForkInView
+          message === undefined || forkFrom === null || !canForkInView
             ? null
-            : () => void onForkFromRunStable({ ...forkFrom, draftMessageId: message.id }),
+            : () => onForkFromRunStable({ ...forkFrom, draftMessage: message }),
         onSwitchModel: canAct ? openModelPickerStable : null,
       },
       messages,

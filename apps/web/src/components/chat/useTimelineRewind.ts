@@ -192,7 +192,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
     /** Сообщение, которое останется неотправленным в поле ввода форка. */
-    readonly draftMessageId?: MessageId;
+    readonly draftMessage?: ChatMessage;
   }) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
@@ -229,10 +229,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    const draftMessage = timelineMessages.find((message) => message.id === input.draftMessageId);
-    if (draftMessage !== undefined) {
+    if (input.draftMessage !== undefined) {
       const restored = await restoreMessageToDraft({
-        message: draftMessage,
+        message: input.draftMessage,
         environmentId,
         threadId: targetThreadId,
         draftTarget: targetThreadRef,

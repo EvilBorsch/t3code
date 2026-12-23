@@ -6,9 +6,13 @@ import { deriveSafeguardStop } from "./threadSafeguardStop.ts";
 
 type Projection = Parameters<typeof deriveSafeguardStop>[0];
 
-/** Runs in order; a string names the failure code the run ended with. */
+/** Ходы по порядку: код ошибки, кто начал ход, загружена ли строка с ошибкой. */
 function projection(
-  outcomes: ReadonlyArray<{ readonly failure?: string; readonly by?: "user" | "agent" }>,
+  outcomes: ReadonlyArray<{
+    readonly failure?: string;
+    readonly by?: "user" | "agent";
+    readonly errorLoaded?: boolean;
+  }>,
   forkedFrom: Projection["thread"]["forkedFrom"] = null,
 ): Projection {
   return {
@@ -27,8 +31,8 @@ function projection(
       id: `message-${index}`,
       createdBy: by,
     })),
-    turnItems: outcomes.flatMap(({ failure }, index) =>
-      failure === undefined
+    turnItems: outcomes.flatMap(({ failure, errorLoaded = true }, index) =>
+      failure === undefined || !errorLoaded
         ? []
         : [
             {
@@ -71,6 +75,16 @@ describe("deriveSafeguardStop", () => {
         message: "message-0",
         forkFrom: { sourceThreadId: "source", runId: "source-run" },
       },
+    },
+    {
+      name: "keeps the user's message when a background wake was stopped after it",
+      input: projection([{}, stopped, { ...stopped, by: "agent" }]),
+      expected: { message: "message-1", forkFrom: { sourceThreadId: "thread", runId: "run-0" } },
+    },
+    {
+      name: "forks before a failed turn whose error is outside the loaded history",
+      input: projection([{}, { ...stopped, errorLoaded: false }, stopped]),
+      expected: { message: "message-2", forkFrom: { sourceThreadId: "thread", runId: "run-0" } },
     },
     {
       name: "has nothing to reword when background work started the turn",

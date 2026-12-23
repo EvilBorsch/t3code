@@ -119,6 +119,7 @@ const makeClaudeConfig = (overrides: Partial<ClaudeSettings>): ClaudeSettings =>
   launchArgs: "",
   autoCompactWindow: "",
   idleCompaction: "default",
+  safeguardAction: "stop",
   ...overrides,
 });
 

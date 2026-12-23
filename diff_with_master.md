@@ -593,13 +593,15 @@ the SDK flag setting `switchModelsOnFlag` in `makeClaudeQueryOptions`, above `~/
 an explicit `--settings`. `refusal_fallback_prompt` must stay out of `supportedDialogKinds`: declared, it turns
 the stop into a dialog. A result with `stop_reason: "refusal"` fails the run with
 `SAFEGUARD_STOPPED_ERROR_CODE`, which clients already receive as `lastErrorCode`, so the protocol is unchanged.
-`resolveThreadListStatus` shows it as `action` ("Needs you"), which a visit does not clear, unlike `failed`.
+`resolveThreadListStatus` shows it as `action` ("Needs you"), which a visit does not clear, unlike `failed`; settling the thread does.
 `deriveSafeguardStop` (`packages/client-runtime/src/state/threadSafeguardStop.ts`) picks the message to reword and
 the run to fork from, skipping earlier stops. The notice is `SafeguardStopBanner.tsx` on web and
-`SafeguardStopCard.tsx` in both mobile apps; `rewindToMessage` became `restoreMessageToDraft`, which a fork calls
+`SafeguardStopCard.tsx` in both mobile apps. The banner's rewind target needs the full timeline rows, not ChatView's
+filtered ones, or a turn that background work started is dropped with the stopped one. `rewindToMessage` became `restoreMessageToDraft`, which a fork calls
 without a rewind. `stableClaudeQueryOptions` drops `switchModelsOnFlag`, so upstream's recorded Claude transcripts keep
 matching. Tests: "reports terminal API failure for safeguard refusal", "stops on a safeguard by default"
-(`ClaudeAdapter.test.ts`), `threadSafeguardStop.test.ts`, "keeps a safeguard stop waiting on the user after the
+(`ClaudeAdapter.test.ts`), `threadSafeguardStop.test.ts`, "editing the stopped message keeps the turn a background task
+started before it" (`ChatView.browser.test.tsx`), `SafeguardStopBanner.browser.test.tsx`, "keeps a safeguard stop waiting on the user after the
 thread was opened" (`threadInbox.test.ts`).
 
 ## Retired fork tests

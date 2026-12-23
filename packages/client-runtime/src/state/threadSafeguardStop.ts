@@ -13,7 +13,7 @@ import { canForkFromRun } from "./threadWorkflows.ts";
 
 export interface SafeguardStop {
   readonly runId: RunId;
-  /** Сообщение, с которого начался остановленный ход; null, если ход начал не пользователь. */
+  /** Последнее сообщение пользователя в остановленных подряд ходах; null, если его там нет. */
   readonly message: ThreadStructure["messages"][number] | null;
   /** Последний ход до остановки, от которого можно форкнуть. */
   readonly forkFrom: { readonly sourceThreadId: ThreadId; readonly runId: RunId } | null;
@@ -23,20 +23,38 @@ export interface SafeguardStop {
 export function deriveSafeguardStop(
   projection: Pick<ThreadStructure, "thread" | "runs" | "turnItems" | "messages">,
 ): SafeguardStop | null {
-  const wasStopped = (run: ThreadStructure["runs"][number]) =>
-    latestRootProviderFailure(run, projection.turnItems)?.code === SAFEGUARD_STOPPED_ERROR_CODE;
+  const failureCode = (run: ThreadStructure["runs"][number]) =>
+    latestRootProviderFailure(run, projection.turnItems)?.code;
   const stopped = latestExecutedRun(projection.runs);
-  if (stopped === null || !wasStopped(stopped)) return null;
-  const message = projection.messages.find((candidate) => candidate.id === stopped.userMessageId);
+  if (stopped === null || failureCode(stopped) !== SAFEGUARD_STOPPED_ERROR_CODE) return null;
+
+  // Фоновая задача могла разбудить тред после остановки и получить тот же отказ.
+  let message: SafeguardStop["message"] = null;
+  let run: typeof stopped | null = stopped;
+  let earlierRuns = projection.runs;
+  while (run !== null && message === null && failureCode(run) === SAFEGUARD_STOPPED_ERROR_CODE) {
+    const { id, userMessageId } = run;
+    message =
+      projection.messages.find(
+        (candidate) => candidate.id === userMessageId && candidate.createdBy === "user",
+      ) ?? null;
+    earlierRuns = earlierRuns.filter((candidate) => candidate.id !== id);
+    run = latestExecutedRun(earlierRuns);
+  }
+
   const previous = latestExecutedRun(
-    projection.runs.filter(
-      (run) => run.id !== stopped.id && canForkFromRun(run) && !wasStopped(run),
-    ),
+    earlierRuns.filter((candidate) => {
+      if (!canForkFromRun(candidate)) return false;
+      if (candidate.status !== "failed") return true;
+      // Ошибка вне загруженной истории могла быть такой же остановкой.
+      const code = failureCode(candidate);
+      return code !== undefined && code !== SAFEGUARD_STOPPED_ERROR_CODE;
+    }),
   );
   const { forkedFrom } = projection.thread;
   return {
     runId: stopped.id,
-    message: message?.createdBy === "user" ? message : null,
+    message,
     forkFrom:
       previous !== null
         ? { sourceThreadId: previous.threadId, runId: previous.id }
