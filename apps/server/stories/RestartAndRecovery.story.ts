@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { CodexAppServerProcessExitedError } from "effect-codex-app-server/errors";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -172,6 +173,140 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       );
     },
   );
+});
+
+describe("Spec: Provider Process Exit Continuation", () => {
+  const story = Story.make({
+    name: "provider-exit-continuation",
+    continueThreadsAfterServerUpdate: true,
+  });
+  const exited = {
+    message: "The provider process exited with code 1.",
+    code: "process_exited",
+  } as const;
+
+  it.effect("continues a turn whose provider process died, ahead of queued follow-ups", () => {
+    const t1 = Thread.ref("exit-continues");
+    return story(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.when(Thread.queue(t1, "then update the docs")),
+      Story.emit(Provider.turnFailed(t1, exited)),
+
+      Story.turnStarts(t1, /Continue where you left off/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed"]),
+      Story.projection(t1, (p) => {
+        const notice = p.turnItems.find((item) => item.type === "notification");
+        assert.equal(notice?.summary, "The agent runtime exited and T3 Code resumed this turn");
+      }),
+    );
+  });
+
+  it.effect("stops after 3 continuations when the process keeps dying, however slowly", () => {
+    const t1 = Thread.ref("exit-loop-cap");
+    const crash = [Story.advance("8 minutes"), Story.emit(Provider.turnFailed(t1, exited))];
+    return story(
+      Story.runningTurn(t1, "long running job"),
+      crash,
+      Story.turnStarts(t1),
+      crash,
+      Story.turnStarts(t1),
+      crash,
+      Story.turnStarts(t1),
+      crash,
+      Story.runs(t1, ["failed", "failed", "failed", "failed"]),
+    );
+  });
+
+  it.effect("tells the continued turn which running command died with the process", () => {
+    const t1 = Thread.ref("exit-lost-command");
+    const codexStory = Story.make({
+      name: "provider-exit-lost-command",
+      continueThreadsAfterServerUpdate: true,
+      providers: { codex: { backgroundTasksEndWithProcess: true } },
+    });
+    return codexStory(
+      Story.runningTurn(t1, "run the tests"),
+      Story.emit(Provider.commandItem(t1, { id: "cmd:tests", command: "vp test" })),
+      Story.emit(
+        Provider.streamFailed(t1, { cause: new CodexAppServerProcessExitedError({ code: 1 }) }),
+      ),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.fail(Provider.interruptTurn, Provider.interruptError("provider already exited")),
+
+      Story.turnStarts(t1, /vp test[\s\S]*Continue where you left off/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed"]),
+    );
+  });
+
+  it.effect("keeps a delegated task open while its crashed child continues", () => {
+    const parent = Thread.ref("exit-delegating-parent");
+    const child = Thread.ref("exit-delegated-child");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /review diff/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.emit(Provider.turnFailed(child, exited)),
+      Story.turnStarts(child, /Continue where you left off/),
+      Story.projection(parent, (p) => assert.equal(p.subagents[0]?.status, "running")),
+
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent),
+      Story.projection(parent, (p) => assert.equal(p.subagents[0]?.status, "completed")),
+    );
+  });
+
+  it.effect("tells the parent about a crashed child that will not continue", () => {
+    const parent = Thread.ref("exit-declined-parent");
+    const child = Thread.ref("exit-declined-child");
+    return Story.make({ name: "provider-exit-declined", continueThreadsAfterServerUpdate: false })(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /review diff/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.emit(Provider.turnFailed(child, exited)),
+      Story.turnStarts(parent, /\[failed\]/),
+      Story.projection(parent, (p) => assert.equal(p.subagents[0]?.status, "failed")),
+    );
+  });
+
+  it.effect.each([
+    { name: "the disk is full", failure: { ...exited, code: "provider_storage_full" } },
+    { name: "the provider returned an error", failure: { message: "Bad request", code: "400" } },
+    { name: "the prompt never arrived", failure: { ...exited, promptDropped: true as const } },
+  ])("leaves the turn failed when $name", ({ failure }) => {
+    const t1 = Thread.ref("exit-not-resumable");
+    return story(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.emit(Provider.turnFailed(t1, failure)),
+      Story.runs(t1, ["failed"]),
+    );
+  });
+
+  it.effect("does not continue a turn the user was stopping when its process died", () => {
+    const t1 = Thread.ref("exit-after-stop");
+    return story(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.emit(Provider.turnFailed(t1, exited)),
+      Story.succeed(Provider.interruptTurn),
+      Story.projection(t1, (p) => assert.equal(p.runs.length, 1)),
+    );
+  });
+
+  it.effect("leaves the turn failed when continuing threads is turned off", () => {
+    const t1 = Thread.ref("exit-disabled");
+    return Story.make({ name: "provider-exit-off", continueThreadsAfterServerUpdate: false })(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.emit(Provider.turnFailed(t1, exited)),
+      Story.runs(t1, ["failed"]),
+    );
+  });
 });
 
 describe("Spec: Provider Runtime Recovery", () => {

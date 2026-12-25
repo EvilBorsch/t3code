@@ -11,6 +11,7 @@
     "testkit",
     "vite.config.ts",
     "scripts",
+    "e2e",
     "benchmarks",
     "../../scripts/lib"
   ]

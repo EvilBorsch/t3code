@@ -381,6 +381,10 @@ interface OpenAgyOptions {
     | ((index: number, input: AntigravityAdapterRuntimeInput) => FakeAcpRuntimeOptions);
 }
 
+const abortAfter = (reason: string) =>
+  `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
+  "x".repeat(180000);
+
 const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOptions = {}) {
   const instanceId = options.instanceId ?? ProviderInstanceId.make("antigravity-test");
   const threadId = options.threadId ?? ThreadId.make("thread-antigravity-test");
@@ -394,6 +398,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
+  let processLogFile: string | undefined;
 
   const adapterOptions: AntigravityAdapterOptions = {
     instanceId,
@@ -435,6 +440,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     makeRuntime: (runtimeInput) =>
       Effect.gen(function* () {
         const index = spawnCount++;
+        processLogFile = runtimeInput.profileMcpLogFile;
         const overrides =
           typeof options.runtime === "function"
             ? options.runtime(index, runtimeInput)
@@ -516,6 +522,13 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     modelSelection,
     controller: () => controllers.at(-1)!,
     spawnCount: () => spawnCount,
+    /** What agy logged before it exited. */
+    writeProcessLog: Effect.fnUntraced(function* (log: string) {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(path.dirname(processLogFile!), { recursive: true });
+      yield* fs.writeFileString(processLogFile!, log);
+    }),
     send,
     offers,
     offered,
@@ -1833,9 +1846,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  const abortAfter = (reason: string) =>
-    `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
-    "x".repeat(180000);
   it.effect.each([
     { name: "no space left on device", log: abortAfter("no space left on device"), full: true },
     { name: "database or disk is full", log: abortAfter("database or disk is full"), full: true },
@@ -1847,7 +1857,16 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         "E1218 21:12:33.079191  656 errorreport.go:271] write /private/sess",
       full: true,
     },
-  ])("classifies an agy exit after $name", ({ log, full }) =>
+    {
+      name: "its stdin broke",
+      exitCode: 1,
+      log:
+        "E1225 20:28:39.869400       1 serve.go:59] ACP server run error: read /dev/stdin: bad file descriptor\n" +
+        "Error: read /dev/stdin: bad file descriptor\n",
+      full: false,
+      reason: "read /dev/stdin: bad file descriptor",
+    },
+  ])("classifies an agy exit after $name", ({ exitCode, log, full, reason }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1862,7 +1881,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
                 .makeDirectory(path.dirname(profileMcpLogFile!), { recursive: true })
                 .pipe(Effect.orDie);
               yield* fs.writeFileString(profileMcpLogFile!, log).pipe(Effect.orDie);
-              return yield* new EffectAcpErrors.AcpProcessExitedError({ code: 2 });
+              return yield* new EffectAcpErrors.AcpProcessExitedError({ code: exitCode ?? 2 });
             }),
         }),
       });
@@ -1879,6 +1898,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.equal(failure?.retryable, false);
         assert.include(failure!.message, "Check free space");
       }
+      if (reason !== undefined) assert.include(failure!.message, reason);
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -3166,20 +3186,39 @@ describe("AntigravityAdapter work after the prompt ends", () => {
   it.effect.each([
     { ending: "Stop", cancels: 1, status: "interrupted" },
     { ending: "a new message", cancels: 0, status: "interrupted" },
-    { ending: "the agent exiting", cancels: 0, status: "failed" },
-  ] as const)(
-    "ends a run held open by a running command on $ending",
-    ({ ending, cancels, status }) =>
-      Effect.gen(function* () {
-        const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
-        const turn = yield* agy.thread.startTurn("chart");
-        yield* agy.awaitPromptSettled();
-        if (ending === "the agent exiting")
-          yield* agy.controller().terminate(acpTransportError("agent exited"));
-        else yield* turn.interrupt(ending === "Stop" ? { requestRuntimeRestart: true } : {});
-        assert.equal((yield* turn.awaitTerminal()).status, status);
-        assert.equal(agy.controller().cancels(), cancels);
-      }).pipe(Effect.provide(layerSession)),
+    {
+      ending: "the agent exiting",
+      cancels: 0,
+      status: "failed",
+      exit: { exitCode: 1, log: "", code: "process_exited" },
+    },
+    {
+      ending: "the agent exiting on a full disk",
+      cancels: 0,
+      status: "failed",
+      exit: {
+        exitCode: 2,
+        log: abortAfter("no space left on device"),
+        code: "provider_storage_full",
+      },
+    },
+  ])("ends a run held open by a running command on $ending", ({ ending, cancels, status, exit }) =>
+    Effect.gen(function* () {
+      const profileDirectory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 }, { profileDirectory });
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      if (exit !== undefined) {
+        yield* agy.writeProcessLog(exit.log);
+        yield* agy
+          .controller()
+          .terminate(new EffectAcpErrors.AcpProcessExitedError({ code: exit.exitCode }));
+      } else yield* turn.interrupt(ending === "Stop" ? { requestRuntimeRestart: true } : {});
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, status);
+      if (exit !== undefined) assert.equal(terminal.failure?.code, exit.code);
+      assert.equal(agy.controller().cancels(), cancels);
+    }).pipe(Effect.provide(layerSession)),
   );
 });
 

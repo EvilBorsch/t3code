@@ -1809,8 +1809,10 @@ export const layerWithOptions = (
                 ),
               },
             });
+            // Пока ход не закрыт, эффект может сработать вхолостую. Он не должен занять id,
+            // под которым итог самого хода поставит продолжение.
             effects.push({
-              id: `effect:restart-continuation:${run.id}`,
+              id: `effect:${run.status === "running" ? "released-work" : "restart"}-continuation:${run.id}`,
               commandId: CommandId.make(`command:provider-exit-continuation:${run.id}`),
               threadId,
               request: {

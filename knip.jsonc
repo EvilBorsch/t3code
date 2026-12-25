@@ -74,6 +74,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // Запускаются вручную, см. README в этих папках.
+        "e2e/**/*.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],

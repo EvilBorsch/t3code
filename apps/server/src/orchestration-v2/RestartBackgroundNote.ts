@@ -16,6 +16,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { PROVIDER_PROCESS_EXIT_CODES } from "@t3tools/provider-core/server/failure";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -356,7 +357,7 @@ function isNoteSource(
   attemptCancelled: (attemptId: OrchestrationV2Run["activeAttemptId"]) => boolean,
 ): boolean {
   return (
-    // Failed and interrupted turns never continue; recovery-cancelled waiting runs still qualify.
+    // Failed and interrupted turns owe no note; recovery-cancelled waiting runs still qualify.
     (source.status === "completed" ||
       source.status === "waiting" ||
       source.status === "cancelled") &&
@@ -524,6 +525,27 @@ export function continuationFailedBeforePrompt(
     run.status === "failed" &&
     run.restartContinuationOfRunId !== undefined &&
     !providerTurns.some(
+      (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
+    )
+  );
+}
+
+/** Процесс провайдера умер сам, когда уже выполнял запрос: ход оборван и его можно продолжить. */
+export function cutOffByProviderExit(
+  run: OrchestrationV2Run,
+  projection: {
+    readonly providerTurns: ReadonlyArray<
+      Pick<ProviderTurnState, "runAttemptId" | "promptDropped">
+    >;
+    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+  },
+): boolean {
+  return (
+    run.status === "failed" &&
+    PROVIDER_PROCESS_EXIT_CODES.has(
+      latestRootProviderFailure(run, projection.turnItems)?.code ?? "",
+    ) &&
+    projection.providerTurns.some(
       (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
     )
   );

@@ -648,6 +648,29 @@ surface the real error.
 Tests: "records a failed subagent's error as its result and child error item instead of stale command progress",
 "uses the subagent error notification when turn/completed fails without an error message" (`CodexAdapter.test.ts`).
 
+## 32. A turn whose provider process died continues by itself
+
+**Why.** Upstream continues turns only after T3 itself restarts. When the provider process died mid-turn (seen on
+2026-12-25: `agy` 1.6.4 lost its stdin, `read /dev/stdin: bad file descriptor`, exit 1), the thread stayed on
+"Provider error" until the user typed "continue".
+
+**What.** `cutOffByProviderExit` (`RestartBackgroundNote.ts`): a failed run whose failure code is in
+`PROVIDER_PROCESS_EXIT_CODES` and whose prompt was delivered goes through the existing restart continuation, for every
+provider. Same setting, prompt and guards (Stop, archived, snoozed, pending approval); at most 3 continuations in a
+row, counted from the chain of runs without a time window. Invariants to keep in a merge:
+
+- `handleRunUpdate`, Stop, `run.interrupt` and `restartBlocksAutoSettlement` (`Orchestrator.ts`) consider any `failed`
+  run, not only one that was itself a continuation.
+- `writeReleasedWorkNote` (`ProviderSessionManager.ts`) uses another effect id while the run is still `running`:
+  otherwise its effect runs early, does nothing, and takes the id the failed run needs.
+- An ACP turn held open by background work fails with the process exit error, not a bare `transport_error`.
+- `AntigravityPromptFailure.ts` shows the reason from agy's own log (`ACP server run error: …`); a full disk keeps
+  `provider_storage_full`, which is not continued.
+
+Tests: "Spec: Provider Process Exit Continuation" (`RestartAndRecovery.story.ts`), "classifies an agy exit after …" and
+"ends a run held open by a running command on …" (`AntigravityAdapter.test.ts`). E2E with a real server and a fake
+`agy`: `node apps/server/e2e/provider-exit/run.ts`.
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.

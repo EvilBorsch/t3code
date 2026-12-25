@@ -656,11 +656,11 @@ export const ProviderEvents = {
   /** The event stream fails; `raisedByT3` marks a release T3 started, not a dead process. */
   streamFailed: (
     threadId: ThreadId,
-    input: { readonly cause: string; readonly raisedByT3?: boolean },
+    input: { readonly cause: string | Error; readonly raisedByT3?: boolean },
   ) =>
     builder(
       threadId,
-      `event stream failed (${input.raisedByT3 === true ? "released by T3" : input.cause})`,
+      `event stream failed (${input.raisedByT3 === true ? "released by T3" : String(input.cause)})`,
       (turn) =>
         Effect.succeed({
           events: [],

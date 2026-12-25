@@ -23,6 +23,7 @@ import {
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
   continuationFailedBeforePrompt,
+  cutOffByProviderExit,
   isAwaitedWork,
   isRestartContinuationSource,
   cancelledBeforeStart,
@@ -213,7 +214,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      { messageIds: [messageId], turnItemTypes: ["secret_request", "error"] },
     );
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
@@ -224,7 +225,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       return yield* skip("already-dispatched");
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (!source) return yield* skip("source-not-found");
+    const cutOffByExit = cutOffByProviderExit(source, projection);
     if (
+      !cutOffByExit &&
       !isRestartContinuationSource(source, projection.providerTurns) &&
       !continuationFailedBeforePrompt(source, projection.providerTurns)
     )
@@ -233,7 +236,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection,
       source,
       yield* DateTime.now,
-      isRestartNoteSource(source, projection.providerTurns),
+      cutOffByExit || isRestartNoteSource(source, projection.providerTurns),
     );
     if (reason) return yield* skip(reason);
     if (
@@ -261,10 +264,20 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       if (DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
       chainLength += 1;
     }
+    // Процесс может падать раз в несколько минут, поэтому его падения считаются без окна времени.
+    let processExits = 0;
+    for (
+      let run: OrchestrationV2Run | undefined = source;
+      run !== undefined && run.status !== "completed";
+      run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
+    ) {
+      if (cutOffByProviderExit(run, projection)) processExits += 1;
+    }
     if (
-      input.processLossCount === undefined
+      processExits > MAX_CONTINUATION_CHAIN ||
+      (input.processLossCount === undefined
         ? chainLength >= MAX_CONTINUATION_CHAIN
-        : input.processLossCount > MAX_CONTINUATION_CHAIN
+        : input.processLossCount > MAX_CONTINUATION_CHAIN)
     ) {
       return yield* Effect.logWarning("orchestration-v2.restart-continuation.skipped", {
         ...ids,
@@ -306,7 +319,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           outcome: "updated",
           summary:
             input.cause === "provider_exit"
-              ? "The agent runtime exited and stopped background work"
+              ? note.settled
+                ? "The agent runtime exited and stopped background work"
+                : "The agent runtime exited and T3 Code resumed this turn"
               : note.settled
                 ? "T3 Code restarted and stopped background work"
                 : "T3 Code restarted and resumed this turn",
