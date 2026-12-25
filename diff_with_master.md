@@ -633,6 +633,21 @@ Test: "reports only the current agent’s background shell starts and exits in o
 After a merge that bumps a package from `scripts/lib/cli-external-packages.ts`, check the new code against the
 version in the installed app.
 
+## 31. Failed Codex subagents report their error instead of stale progress
+
+**Why.** Upstream's `CodexAdapter` drops `failureMessage` and `failureErrorInfo` when `finalizeCodexTurn` finishes a
+failed native subagent turn: `subagent.result` stays `null` and no `error` item is written to the child thread.
+Every client then renders the stale last `progress` (usually the last bash command) in red beside the failure icon,
+hiding why the subagent actually stopped (`usage_limit_exceeded`, `cyber_policy`, etc.).
+
+**What.** `resolveCodexTurnFailure` (`CodexAdapter.ts`) is shared between `makeRootTerminalEvent` and failed native
+subagent finalization. When a subagent turn ends with `status: "failed"`, `finalizeCodexTurn` emits a
+`makeProviderFailureTurnItem` into the child thread (replacing any active retry item instead of duplicating it) and
+passes `result: failure.message` to `emitSubagentTaskUpdate`, so web, desktop, mobile, and parent wake summaries all
+surface the real error.
+Tests: "records a failed subagent's error as its result and child error item instead of stale command progress",
+"uses the subagent error notification when turn/completed fails without an error message" (`CodexAdapter.test.ts`).
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.

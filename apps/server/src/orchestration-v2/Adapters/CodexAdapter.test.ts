@@ -7015,6 +7015,133 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
   );
 
   it.effect(
+    "records a failed subagent's error as its result and child error item instead of stale command progress",
+    () =>
+      Effect.gen(function* () {
+        const limitMessage = "You’ve hit your usage limit. Upgrade to Pro or try again at 7:31 PM.";
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "codex-failed-subagent-usage-limit",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitSubagentStarted({
+                  parentThreadId: threadId,
+                  parentTurnId: turnId,
+                  childThreadId,
+                  childTurnId: "child-turn-1",
+                  agentPath: "/root/mcp",
+                });
+                yield* controller.emitCommand({
+                  phase: "completed",
+                  threadId: childThreadId,
+                  turnId: "child-turn-1",
+                  id: "child-cmd-1",
+                  command: "/bin/bash -lc 'cd repos/work-context-mcp && git status'",
+                  status: "completed",
+                });
+                yield* controller.completeTurn({
+                  threadId: childThreadId,
+                  turnId: "child-turn-1",
+                  status: "failed",
+                  error: { message: limitMessage, codexErrorInfo: "usageLimitExceeded" },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        yield* thread.turn("Inspect repos.");
+
+        const subagent = harness.subagents().at(-1)!;
+        assert.equal(subagent.status, "failed");
+        assert.equal(subagent.result, limitMessage);
+
+        const parentSubagentItem = harness
+          .turnItems()
+          .findLast(
+            (item): item is Extract<typeof item, { readonly type: "subagent" }> =>
+              item.type === "subagent" && item.subagentId === subagent.id,
+          );
+        assert.isDefined(parentSubagentItem);
+        assert.equal(parentSubagentItem.status, "failed");
+        assert.equal(parentSubagentItem.result, limitMessage);
+
+        const childErrorItem = harness
+          .turnItems()
+          .findLast(
+            (item): item is Extract<typeof item, { readonly type: "error" }> =>
+              item.threadId === subagent.childThreadId && item.type === "error",
+          );
+        assert.isDefined(childErrorItem);
+        assert.equal(childErrorItem.status, "failed");
+        assert.equal(childErrorItem.title, "Usage limit reached");
+        assert.equal(childErrorItem.failure.class, "usage_limit");
+        assert.equal(childErrorItem.failure.message, limitMessage);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "uses the subagent error notification when turn/completed fails without an error message",
+    () =>
+      Effect.gen(function* () {
+        const cyberMessage = "This content was flagged for possible cybersecurity risk.";
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "codex-failed-subagent-cyber-policy",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitSubagentStarted({
+                  parentThreadId: threadId,
+                  parentTurnId: turnId,
+                  childThreadId,
+                  childTurnId: "child-turn-1",
+                  agentPath: "/root/cpp",
+                });
+                yield* controller.emitCommand({
+                  phase: "completed",
+                  threadId: childThreadId,
+                  turnId: "child-turn-1",
+                  id: "child-cmd-1",
+                  command: "/bin/bash -lc 'cd repos/wintermute && git diff'",
+                  status: "completed",
+                });
+                yield* controller.emitError({
+                  threadId: childThreadId,
+                  turnId: "child-turn-1",
+                  willRetry: false,
+                  message: cyberMessage,
+                  codexErrorInfo: "cyberPolicy",
+                });
+                yield* controller.completeTurn({
+                  threadId: childThreadId,
+                  turnId: "child-turn-1",
+                  status: "failed",
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        yield* thread.turn("Inspect C++ cases.");
+
+        const subagent = harness.subagents().at(-1)!;
+        assert.equal(subagent.status, "failed");
+        assert.equal(subagent.result, cyberMessage);
+
+        const childErrorItem = harness
+          .turnItems()
+          .findLast(
+            (item): item is Extract<typeof item, { readonly type: "error" }> =>
+              item.threadId === subagent.childThreadId && item.type === "error",
+          );
+        assert.isDefined(childErrorItem);
+        assert.equal(childErrorItem.status, "failed");
+        assert.equal(childErrorItem.title, "Provider error");
+        assert.equal(childErrorItem.failure.class, "provider_error");
+        assert.equal(childErrorItem.failure.code, "cyberPolicy");
+        assert.equal(childErrorItem.failure.message, cyberMessage);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "rolling back a thread interrupts a native subagent still running after its parent turn",
     () =>
       Effect.gen(function* () {

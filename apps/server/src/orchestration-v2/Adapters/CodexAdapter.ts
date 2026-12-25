@@ -8126,6 +8126,84 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie),
         );
 
+        const resolveCodexTurnFailure = Effect.fnUntraced(function* (input: {
+          readonly context: ActiveCodexTurnContext;
+          readonly completedAt: DateTime.Utc;
+          readonly failureMessage?: string;
+          readonly failureErrorInfo?: CodexErrorInfo;
+          readonly providerRetry?: ActiveCodexProviderRetry;
+        }) {
+          const previousFailure = input.context.latestProviderFailure ?? input.providerRetry;
+          const failureCode =
+            input.failureErrorInfo === undefined
+              ? undefined
+              : codexErrorInfoCode(input.failureErrorInfo);
+          const failureClass = codexTerminalFailureClass(
+            input.failureErrorInfo,
+            failureCode ?? null,
+          );
+          // Retry exhaustion without a status cannot replace the notification's evidence.
+          const completionHasClass =
+            failureCode != null &&
+            !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
+          let failure =
+            previousFailure !== undefined &&
+            (input.failureMessage === undefined ||
+              input.failureMessage === previousFailure.nativeMessage) &&
+            (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
+            (!completionHasClass || previousFailure.failure.class === failureClass)
+              ? previousFailure.failure
+              : withCodexManagedFailure(
+                  makeProviderFailure({
+                    message: input.failureMessage,
+                    code: failureCode,
+                    class: failureClass,
+                  }),
+                  input.failureMessage,
+                );
+          const retry = input.providerRetry;
+          const notification = input.context.latestProviderFailure;
+          // Codex 0.164 reports an exhausted stream error as `other` with the same details.
+          if (
+            codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failure.code) &&
+            failure.class === "provider_error" &&
+            (notification === undefined ||
+              notification.failure.class === "transport_error" ||
+              codexTerminalErrorNeedsEvidence(notification.errorInfo, notification.nativeCode)) &&
+            ((retry !== undefined &&
+              input.failureMessage !== undefined &&
+              input.failureMessage === retry.nativeDetails &&
+              codexTerminalFailureClass(retry.errorInfo, retry.nativeCode) === "transport_error") ||
+              (notification?.failure.class === "transport_error" &&
+                input.failureMessage === notification.nativeMessage))
+          ) {
+            failure = { ...failure, class: "transport_error" };
+          }
+          const matchesNotification =
+            previousFailure &&
+            (failure === previousFailure.failure ||
+              (!completionHasClass &&
+                (input.failureMessage === previousFailure.nativeMessage ||
+                  input.failureMessage === previousFailure.failure.message)));
+          const httpStatus =
+            codexErrorHttpStatus(input.failureErrorInfo) ??
+            (matchesNotification ? codexErrorHttpStatus(previousFailure.errorInfo) : null);
+          return {
+            failure:
+              failure.class === "usage_limit"
+                ? {
+                    ...failure,
+                    resetAt: failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
+                      failedAt: input.completedAt,
+                      zone: codexZone,
+                    }),
+                  }
+                : failure,
+            failureItemId: codexFailureItemId(input.context),
+            httpStatus,
+          };
+        });
+
         const makeRootTerminalEvent = Effect.fn("CodexAdapter.makeRootTerminalEvent")(
           function* (input: {
             readonly context: ActiveCodexTurnContext;
@@ -8138,66 +8216,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }): Effect.fn.Return<CodexRootTerminalEvent> {
             const terminalStatus = providerTurnStatusToTerminal(input.status);
             if (terminalStatus === "failed") {
-              const previousFailure = input.context.latestProviderFailure ?? input.providerRetry;
-              const failureCode =
-                input.failureErrorInfo === undefined
-                  ? undefined
-                  : codexErrorInfoCode(input.failureErrorInfo);
-              const failureClass = codexTerminalFailureClass(
-                input.failureErrorInfo,
-                failureCode ?? null,
-              );
-              // Retry exhaustion without a status cannot replace the notification's evidence.
-              const completionHasClass =
-                failureCode != null &&
-                !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
-              let failure =
-                previousFailure !== undefined &&
-                (input.failureMessage === undefined ||
-                  input.failureMessage === previousFailure.nativeMessage) &&
-                (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
-                (!completionHasClass || previousFailure.failure.class === failureClass)
-                  ? previousFailure.failure
-                  : withCodexManagedFailure(
-                      makeProviderFailure({
-                        message: input.failureMessage,
-                        code: failureCode,
-                        class: failureClass,
-                      }),
-                      input.failureMessage,
-                    );
-              const retry = input.providerRetry;
-              const notification = input.context.latestProviderFailure;
-              // Codex 0.164 reports an exhausted stream error as `other` with the same details.
-              if (
-                codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failure.code) &&
-                failure.class === "provider_error" &&
-                (notification === undefined ||
-                  notification.failure.class === "transport_error" ||
-                  codexTerminalErrorNeedsEvidence(
-                    notification.errorInfo,
-                    notification.nativeCode,
-                  )) &&
-                ((retry !== undefined &&
-                  input.failureMessage !== undefined &&
-                  input.failureMessage === retry.nativeDetails &&
-                  codexTerminalFailureClass(retry.errorInfo, retry.nativeCode) ===
-                    "transport_error") ||
-                  (notification?.failure.class === "transport_error" &&
-                    input.failureMessage === notification.nativeMessage))
-              ) {
-                failure = { ...failure, class: "transport_error" };
-              }
-              const failureItemId = codexFailureItemId(input.context);
-              const matchesNotification =
-                previousFailure &&
-                (failure === previousFailure.failure ||
-                  (!completionHasClass &&
-                    (input.failureMessage === previousFailure.nativeMessage ||
-                      input.failureMessage === previousFailure.failure.message)));
-              const httpStatus =
-                codexErrorHttpStatus(input.failureErrorInfo) ??
-                (matchesNotification ? codexErrorHttpStatus(previousFailure.errorInfo) : null);
+              const { failure, failureItemId, httpStatus } = yield* resolveCodexTurnFailure(input);
               return {
                 type: "turn.terminal",
                 driver: CODEX_PROVIDER,
@@ -8211,16 +8230,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...(failureItemId === undefined ? {} : { failureItemId }),
                 status: terminalStatus,
                 ...(httpStatus === 429 ? { rateLimited: true } : {}),
-                failure:
-                  failure.class === "usage_limit"
-                    ? {
-                        ...failure,
-                        resetAt: failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
-                          failedAt: input.completedAt,
-                          zone: codexZone,
-                        }),
-                      }
-                    : failure,
+                failure,
                 ...(input.providerRetry === undefined
                   ? {}
                   : {
@@ -8651,9 +8661,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (
                 providerRetry !== undefined &&
                 !input.continueRun &&
-                (providerRetry.context !== undefined ||
-                  input.status !== "failed" ||
-                  input.context.subagent !== null)
+                (providerRetry.context !== undefined || input.status !== "failed")
               ) {
                 yield* emitProviderEvent({
                   type: "turn_item.updated",
@@ -8808,10 +8816,53 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     completedAt: input.completedAt,
                   },
                 });
+                let subagentFailureMessage: string | undefined;
+                if (input.status === "failed") {
+                  const { failure, failureItemId } = yield* resolveCodexTurnFailure({
+                    context: input.context,
+                    completedAt: input.completedAt,
+                    ...(input.failureMessage === undefined
+                      ? {}
+                      : { failureMessage: input.failureMessage }),
+                    ...(input.failureErrorInfo === undefined
+                      ? {}
+                      : { failureErrorInfo: input.failureErrorInfo }),
+                    ...(providerRetry === undefined ? {} : { providerRetry }),
+                  });
+                  subagentFailureMessage = failure.message;
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: makeProviderFailureTurnItem({
+                      ...(failureItemId === undefined ? {} : { id: failureItemId }),
+                      driver: CODEX_PROVIDER,
+                      threadId: input.context.projectionThreadId,
+                      runId: input.context.projectionRunId,
+                      nodeId: input.context.providerNodeId,
+                      providerThreadId: input.context.providerThread.id,
+                      providerTurnId: input.context.providerTurnId,
+                      itemOrdinal: yield* resolveItemOrdinal(
+                        input.context,
+                        codexFailureItemKey(input.context),
+                      ),
+                      failure,
+                      ...(providerRetry === undefined
+                        ? {}
+                        : {
+                            retry: providerRetry.retry,
+                            retryStartedAt: providerRetry.startedAt,
+                          }),
+                      occurredAt: input.completedAt,
+                    }),
+                  });
+                }
                 yield* emitSubagentTaskUpdate({
                   subagent: input.context.subagent,
                   status: input.status,
                   completedAt: input.completedAt,
+                  ...(subagentFailureMessage === undefined
+                    ? {}
+                    : { result: subagentFailureMessage }),
                 });
                 // Codex does not wake a completed parent turn, leaving child results unread.
                 // Only direct children wake an idle root turn; grandchildren report to their
