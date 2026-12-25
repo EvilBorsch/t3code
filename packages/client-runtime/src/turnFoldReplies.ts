@@ -1,6 +1,7 @@
 export {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldReportIds,
   selectTurnFoldSteerAnswerIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,

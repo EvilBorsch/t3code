@@ -26,6 +26,33 @@ describe("turnFoldReplies", () => {
     expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
   });
 
+  it("keeps the answer before delegated tasks report, not every report they woke", () => {
+    const reply = (id: string, text: string): TurnFoldReplyEntry => ({
+      kind: "assistant",
+      id,
+      text,
+    });
+    const answer = reply(
+      "answer",
+      "Yes, the export can run while billing is closed: it reads a snapshot and takes no locks. I handed the two remaining checks to separate reviewers.",
+    );
+    const report = (id: string) =>
+      reply(
+        id,
+        `The ${id} review came back clean: no required findings, one optional note about naming. Two more reviewers are still working on their packages.`,
+      );
+    const result = reply("result", `## Result\n\n${"All packages are reviewed. ".repeat(20)}`);
+    const wake: TurnFoldReplyEntry = { kind: "wake" };
+    const retained = (...entries: TurnFoldReplyEntry[]) => [
+      ...selectRetainedTurnFoldAssistantIds(entries),
+    ];
+
+    expect(retained(answer, wake, report("parser"), wake, report("storage"), wake, result)).toEqual(
+      ["answer"],
+    );
+    expect(retained(answer, wake, result, wake, report("late"))).toEqual(["answer", "result"]);
+  });
+
   describe("a short sign-off after an answer", () => {
     const answer = {
       kind: "assistant",

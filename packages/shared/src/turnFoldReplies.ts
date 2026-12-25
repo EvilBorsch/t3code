@@ -55,6 +55,8 @@ const MAX_HOUSEKEEPING_TOOLS = 4;
 // A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
 const MAX_WORK_AFTER_LONG_ANSWER = 1;
 const MIN_ANSWER_LENGTH = 180;
+// An earlier reply this many times longer than what followed it still reads as the answer.
+const ANSWER_LENGTH_RATIO = 1.5;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
 // and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
 // replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
@@ -186,16 +188,59 @@ export function isSubstantiveReply(reply: { readonly text: string }): boolean {
 }
 
 /**
+ * Отчёты о ходе работы, которые сменил следующий содержательный ответ: остаться рядом с ним может
+ * только отчёт заметно длиннее. Прямой ответ на steer адресован пользователю и отчётом не считается.
+ * Правило применяют клиенты: сервер видит тексты обрезанными и отдаёт все финальные ответы.
+ */
+export function selectSupersededTurnFoldReportIds(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+): ReadonlySet<string> {
+  const superseded = new Set<string>();
+  let standing: AssistantReply[] = [];
+  let lastReply: AssistantReply | null = null;
+  let answersSteer = false;
+  // Реплику делает ответом пометка final_answer или конец отрезка: steer, пробуждение, конец хода.
+  const settleLastReply = () => {
+    if (lastReply === null) return;
+    const answer = lastReply;
+    lastReply = null;
+    if (isSubstantiveReply(answer)) {
+      const minLength = answer.text.trim().length * ANSWER_LENGTH_RATIO;
+      for (const report of standing) {
+        if (report.text.trim().length < minLength) superseded.add(report.id);
+      }
+      standing = standing.filter((report) => !superseded.has(report.id));
+    }
+    if (!answersSteer) standing.push(answer);
+    answersSteer = false;
+  };
+  for (const entry of entries) {
+    if (entry.kind === "steer" || entry.kind === "wake") settleLastReply();
+    if (entry.kind === "steer") {
+      standing = [];
+      answersSteer = true;
+    }
+    if (entry.kind !== "assistant" || isAsyncAssistantReply(entry)) continue;
+    lastReply = entry;
+    if (entry.phase === "final_answer") settleLastReply();
+  }
+  settleLastReply();
+  return superseded;
+}
+
+/**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, the answer a subagent wake followed, and the answer a short
- * sign-off followed.
+ * responded to, the answer a subagent wake followed, later wake reports no
+ * other reply superseded, and the answer a short sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
   onUnread?: TurnFoldUnreadHandler,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
+  const superseded = selectSupersededTurnFoldReportIds(entries);
+  let woken = false;
   for (const [index, entry] of entries.entries()) {
     if (isAsyncAssistantReply(entry)) {
       retained.add(entry.id);
@@ -226,9 +271,16 @@ export function selectRetainedTurnFoldAssistantIds(
     }
     if (entry.kind === "wake") {
       const reply = replyBefore(entries, index, isAsyncAssistantReply);
-      if (reply !== null && reply.phase !== "commentary" && isSubstantiveReply(reply)) {
+      if (
+        reply !== null &&
+        reply.phase !== "commentary" &&
+        isSubstantiveReply(reply) &&
+        // До первого пробуждения стоит ответ на сам запрос, после него идут отчёты.
+        (!woken || !superseded.has(reply.id))
+      ) {
         retained.add(reply.id);
       }
+      woken = true;
     }
   }
 
@@ -255,7 +307,7 @@ export function selectRetainedTurnFoldAssistantIds(
   if (reply === null || reply.phase !== undefined) return retained;
   const text = reply.text.trim();
   if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return retained;
-  if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
+  if (text.length >= terminalText.length * ANSWER_LENGTH_RATIO && !isShortInterimNarration(text)) {
     retained.add(reply.id);
   }
   return retained;

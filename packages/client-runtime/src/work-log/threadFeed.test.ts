@@ -563,6 +563,56 @@ it("keeps a long answer visible when a delegated task wakes the run after it", (
   expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
 });
 
+it("folds the reports an agent wrote while waiting for subagents under its result", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const reply = (id: string, second: number, text: string, phase?: "final_answer") => ({
+    ...assistantMessage(at(second)),
+    ...base(id, at(second), second),
+    messageId: MessageId.make(id),
+    text,
+    ...(phase === undefined ? {} : { phase }),
+  });
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      command(at(2)),
+      reply(
+        "parser-report",
+        3,
+        "The parser review is done: 5 required findings confirmed, 2 line numbers were stale, and one expected failure can no longer happen. Started the exporter reviewer; waiting for the others.",
+        "final_answer",
+      ),
+      reply(
+        "storage-report",
+        4,
+        "The storage review is done: the lock order in `compact()` is wrong on restart, and two minor notes moved to the optional list. Every package is now either reviewed or in progress.",
+        "final_answer",
+      ),
+      reply(
+        "result",
+        5,
+        "Re-reviewed all 8 packages and fixed what the reviewers found.\n\n### Fixed\n\n- **storage**: `compact()` now takes the index lock first, so a restart no longer deadlocks.\n- **gateway**: retries stop after the client disconnects.\n- **billing**: rounding follows the invoice currency.\n\nThe full pipeline ran on the final commit: 412 tests passed. Nothing is pushed yet.",
+      ),
+    ].map((item, index) => projected(item, index)),
+  );
+  for (const toolCallVisibility of ["showAll", "zen"] as const) {
+    const rows = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "completed", startedAt: at(1), completedAt: at(5) },
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(rows.flatMap((row) => (row.type === "message" ? [row.message.id] : []))).toEqual([
+      "message-user",
+      "result",
+    ]);
+  }
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {

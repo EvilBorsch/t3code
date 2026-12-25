@@ -4,6 +4,7 @@ import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldReportIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
@@ -1705,13 +1706,14 @@ function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
 }
 
 /**
- * Replies the shared fold rules keep visible in settled runs. Pass the feed
- * before tool visibility filtering: hidden tools still count as work.
+ * Replies settled runs keep visible: final answers no later reply superseded, and those the shared
+ * fold rules add. Pass the feed before tool visibility filtering: hidden tools still count as work.
  */
 function deriveFeedFoldRetainedAssistantIds(
   groupsByRunId: ReadonlyMap<RunId, FeedRunGroup>,
+  finalAnswers: ReadonlySet<MessageId>,
 ): ReadonlySet<string> {
-  const retained = new Set<string>();
+  const retained = new Set<string>(finalAnswers);
   for (const group of groupsByRunId.values()) {
     if (feedRunGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
@@ -1723,6 +1725,7 @@ function deriveFeedFoldRetainedAssistantIds(
       const entry = group.entries[index];
       if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
     }
+    for (const id of selectSupersededTurnFoldReportIds(replies)) retained.delete(id);
     for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
   }
   return retained;
@@ -2225,7 +2228,8 @@ function zenAnswerMessageIds(
 ): ReadonlySet<MessageId> {
   const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
   const lastReplyByResponse = new Map<string, MessageId>();
-  const keptAnswers = new Set(finalAnswerIds(feed));
+  const finalAnswers = finalAnswerIds(feed);
+  const steerAnswers = new Set<MessageId>();
   let userMessages = 0;
   let awaitingReply = false;
   let candidate: MessageId | null = null;
@@ -2240,7 +2244,7 @@ function zenAnswerMessageIds(
     }
     const reply =
       entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
-    if (candidate !== null && reply !== null) keptAnswers.add(candidate);
+    if (candidate !== null && reply !== null) steerAnswers.add(candidate);
     candidate = null;
     if (answering && startsResponse(feed, index)) answeringFrom = index + 1;
     if (entry.type === "message" && entry.message.role === "user") {
@@ -2260,13 +2264,16 @@ function zenAnswerMessageIds(
   const terminal = new Set(lastReplyByResponse.values());
   return new Set(
     replies
-      .filter(
-        ({ message, index }) =>
-          keptAnswers.has(message.id) ||
-          ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
-            index < answeringFrom &&
-            (answeringRunId === null || message.runId !== answeringRunId)),
-      )
+      .filter(({ message, index }) => {
+        const settled =
+          index < answeringFrom && (answeringRunId === null || message.runId !== answeringRunId);
+        return (
+          steerAnswers.has(message.id) ||
+          (settled
+            ? terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)
+            : finalAnswers.has(message.id))
+        );
+      })
       .map(({ message }) => message.id),
   );
 }
@@ -2462,11 +2469,15 @@ export function deriveThreadFeedPresentation(
   const failedRunIds = failedFeedRunIds(feed, latestRun);
   const zen = toolCallVisibility === "zen";
   const answering = isWorking && latestRun?.turnEnded !== true;
+  const changedFeed = start === 0 ? feed : feed.slice(start);
   const { groupsByRunId, runlessKey } = groupFeedEntriesByRun(
-    start === 0 ? feed : feed.slice(start),
+    changedFeed,
     separateSubagentWakeRunIds(latestRun),
   );
-  const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(groupsByRunId);
+  const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(
+    groupsByRunId,
+    finalAnswerIds(changedFeed),
+  );
   const zenAnswerIds = zen
     ? zenAnswerMessageIds(
         feed,
@@ -2576,7 +2587,7 @@ export function deriveThreadFeedPresentation(
         latestRun,
         isWorking && runlessWorkActive,
         resolve,
-        new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
+        foldRetainedAssistantIds,
         display.hasSubagents === true,
       );
   const collapsedEntryIds = new Set<string>();

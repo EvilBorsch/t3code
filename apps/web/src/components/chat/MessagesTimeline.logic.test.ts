@@ -1737,6 +1737,7 @@ describe("v2 run and attempt history", () => {
       role: "user" | "assistant",
       text: string,
       second: number,
+      { steer = false, finalAnswer = false } = {},
     ): TimelineEntry => ({
       id,
       kind: "message",
@@ -1749,7 +1750,11 @@ describe("v2 run and attempt history", () => {
         createdAt: at(second),
         updatedAt: at(second),
         streaming: false,
+        ...(steer ? { inputIntent: "steer" as const } : {}),
       },
+      ...(finalAnswer
+        ? { projectedItem: { item: { type: "assistant_message", phase: "final_answer" } } as never }
+        : {}),
     });
     const tool = (id: string, second: number, toolName?: string): TimelineEntry => ({
       id,
@@ -1797,6 +1802,81 @@ describe("v2 run and attempt history", () => {
         "assistant-final",
       ]);
       expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
+    });
+
+    describe("an agent that reports after each subagent it waits for", () => {
+      const user = message("user", "user", "Re-review every package before the release", 0);
+      const kickoff = message(
+        "kickoff",
+        "assistant",
+        "Checked the branch left by the previous session: unit suites pass and nothing is committed. Started four reviewers with two packages each; the rest go to whoever finishes first.\n\n- Wave 1: parser, storage, gateway, scheduler\n- Wave 2: exporter, billing, search, admin\n\nWaiting for the first reports.",
+        1,
+        { finalAnswer: true },
+      );
+      const parser = message(
+        "parser-report",
+        "assistant",
+        "The parser review is done: 5 required findings confirmed, 2 line numbers were stale, and one expected failure can no longer happen. Started the exporter reviewer; waiting for the others.",
+        3,
+        { finalAnswer: true },
+      );
+      const storage = message(
+        "storage-report",
+        "assistant",
+        "The storage review is done: the lock order in `compact()` is wrong on restart, and two minor notes moved to the optional list. Every package is now either reviewed or in progress; waiting for the rest.",
+        5,
+        { finalAnswer: true },
+      );
+      const resultText = `Re-reviewed all 8 packages and fixed what the reviewers found.\n\n### Fixed\n\n${[
+        "**storage**: `compact()` now takes the index lock first, so a restart no longer deadlocks.",
+        "**gateway**: retries stop after the client disconnects instead of holding the connection.",
+        "**billing**: rounding follows the invoice currency; two fixtures had the wrong total.",
+        "**search**: an empty query returns recent items, as the spec says.",
+      ]
+        .map((line) => `- ${line}`)
+        .join(
+          "\n",
+        )}\n\n### Checked\n\nThe full pipeline ran on the final commit: 412 tests passed, and the release build starts. Nothing is pushed yet.`;
+      const result = message("result", "assistant", resultText, 8);
+      const analysis = message("analysis", "assistant", resultText, 3, { finalAnswer: true });
+      const signOff = message("sign-off", "assistant", "Waiting for the last reviewer.", 8);
+      const steer = message("steer", "user", "Is billing covered too?", 4, { steer: true });
+      const steerAnswer = message(
+        "steer-answer",
+        "assistant",
+        "Yes, billing is in the second wave. Its reviewer also compares the invoice totals with the fixtures from last month.",
+        4,
+        { finalAnswer: true },
+      );
+
+      it.each([
+        [
+          "folds the reports under the result",
+          [user, tool("wave-1", 1), kickoff, tool("wave-2", 2), parser, storage, result],
+          ["user", "result"],
+        ],
+        [
+          "keeps only the last report above a sign-off",
+          [user, tool("wave-1", 1), parser, tool("wave-2", 4), storage, signOff],
+          ["user", "storage-report", "sign-off"],
+        ],
+        [
+          "keeps a long answer above the shorter reports after it",
+          [user, analysis, tool("check", 4), storage, signOff],
+          ["user", "analysis", "storage-report", "sign-off"],
+        ],
+        [
+          "keeps the answer to a steer",
+          [user, tool("wave-1", 1), parser, steer, steerAnswer, tool("wave-2", 5), storage, result],
+          ["user", "parser-report", "steer", "steer-answer", "result"],
+        ],
+      ])("%s", (_name, entries, visible) => {
+        for (const visibility of [undefined, "zen"] as const) {
+          expect(rowIds(entries, visibility).filter((id) => !id.startsWith("turn-fold:"))).toEqual(
+            visible,
+          );
+        }
+      });
     });
   });
 
