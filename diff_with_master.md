@@ -671,6 +671,25 @@ Tests: "Spec: Provider Process Exit Continuation" (`RestartAndRecovery.story.ts`
 "ends a run held open by a running command on …" (`AntigravityAdapter.test.ts`). E2E with a real server and a fake
 `agy`: `node apps/server/e2e/provider-exit/run.ts`.
 
+## 33. Progress reports fold under the answer that replaced them
+
+**Why.** Upstream keeps every `final_answer` reply of a settled turn visible. ACP agents mark each substantive reply
+before a background wakeup that way (#62576), and each reply before a delegated task's wake is kept too (#59425), so an
+agent that reports after every subagent left a pile of "done with X, waiting for Y" above its result.
+
+**What.** `selectSupersededTurnFoldReportIds` (`packages/shared/src/turnFoldReplies.ts`): a later substantive reply
+folds earlier reports unless they are 1.5 times longer than it. Invariants to keep in a merge:
+
+- The first reply after a steer answers the user and never folds; neither does the reply before the first wake of a
+  delegated task.
+- Clients apply it to settled turns only (`deriveFoldRetainedAssistantEntryIds` on web, `deriveFeedFoldRetainedAssistantIds`
+  in `client-runtime`), in the normal and zen views. Server paging sees texts cut short, so it keeps sending every
+  `final_answer` reply.
+
+Tests: "an agent that reports after each subagent it waits for" (`MessagesTimeline.logic.test.ts`), "folds the reports
+an agent wrote while waiting for subagents under its result" (`threadFeed.test.ts`), "keeps the answer before delegated
+tasks report, not every report they woke" (`turnFoldReplies.test.ts`).
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.
