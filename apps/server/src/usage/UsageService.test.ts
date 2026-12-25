@@ -1165,11 +1165,10 @@ describe("UsageService", () => {
           const service = yield* UsageService.make;
           const read = (reader: typeof service) =>
             reader.readSummary({ ...WINDOW, awaitRefresh: true });
-          const pending = yield* read(service);
-          assert.deepStrictEqual(pending.accessRequests?.find((r) => r.instanceId === id)?.paths, [
-            root,
-          ]);
-          assert.isEmpty(pending.buckets);
+          // Форк (§1): без явного `denied` usageAccess включён по умолчанию.
+          const unasked = yield* read(service);
+          assert.deepStrictEqual(unasked.accessRequests, []);
+          assert.lengthOf(unasked.buckets, 2);
           yield* setAccess("allowed");
           const first = yield* read(service);
           assert.lengthOf(first.buckets, 2);
