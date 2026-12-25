@@ -1,4 +1,5 @@
-import { type RunId, SAFEGUARD_STOPPED_ERROR_CODE, type ThreadId } from "@t3tools/contracts";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SAFEGUARD_STOPPED_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
 import {
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,

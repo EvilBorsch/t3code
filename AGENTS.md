@@ -8,7 +8,7 @@ This repository is the `EvilBorsch/t3code` fork (see [diff_with_master.md](diff_
 - **Fast JS hot-bundle OTA (always default, no GitHub runners):** after pushing `main`, run `node scripts/publish-hot-bundle.ts` to repeat that check (instant when nothing changed since it passed), locally build the cross-platform JS bundle (~40 s) and publish `t3-hot-bundle-<version>.tar.gz` + `t3-hot-bundle.json` as a `--latest` GitHub release on `EvilBorsch/t3code`. Installed desktop apps (Windows x64, macOS arm64, Linux arm64) fetch it through `Electron.net.fetch` (respecting system/VPN proxy), pick it up over the air via **"Update T3 from fork"** even when `shellAbiHash` drifts (writing the running shell's own `currentShellAbiHash` to `active.json`, with `boot.cjs` 2-attempt rollback on startup failure), and swap JS/web/server without GitHub workers or native installer rebuilds.
 - **Full native installer release (only if you intentionally want new standalone installers):** `.github/workflows/fork-desktop-release.yml` via `gh workflow run fork-desktop-release.yml --repo EvilBorsch/t3code --ref main` (optional; not required for normal OTA updates).
 
-T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
+T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 

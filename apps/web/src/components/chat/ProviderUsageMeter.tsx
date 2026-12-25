@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, useGT, useMessages } from "gt-react";
 

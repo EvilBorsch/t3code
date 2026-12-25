@@ -5,15 +5,10 @@
  * запрет телеметрии, OTA-репозиторий) не ломались тихим автомержем.
  */
 import { assert, describe, it } from "@effect/vitest";
-import {
-  AuthSessionId,
-  DEFAULT_SERVER_SETTINGS,
-  DEFAULT_UNIFIED_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RpcClientId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { UNTITLED_THREAD_TITLE } from "@t3tools/provider-core/server/threadTitleContext";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";

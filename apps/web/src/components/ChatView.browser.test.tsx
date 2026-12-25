@@ -8,18 +8,19 @@ import {
   EventId,
   MessageId,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadLaunchInput,
-  type OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,

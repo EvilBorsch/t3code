@@ -4,16 +4,17 @@
  */
 import {
   type AgentPlugin,
+  type AgentPlugins as AgentPluginsResult,
   AgentPluginSetEnabledError,
   type AgentPluginSetEnabledInput,
-  type AgentPlugins as AgentPluginsResult,
-  ClaudeSettings,
-  CodexSettings,
+} from "@t3tools/contracts/agentTools";
+import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";

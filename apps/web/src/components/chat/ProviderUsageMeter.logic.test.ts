@@ -1,4 +1,4 @@
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { formatUsageReset, presentUsageWindows } from "./ProviderUsageMeter.logic";

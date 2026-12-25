@@ -5,18 +5,19 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import { truncate } from "@t3tools/shared/String";
 import {
   CommandId,
-  isProviderAvailable,
-  isProviderTextGenerationCapable,
-  type ChatAttachment,
   type MessageId,
-  type ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
   type RunId,
-  type ServerSettingsError,
-  TextGenerationError,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -291,6 +292,12 @@ const make = Effect.gen(function* () {
         modelSelection,
         projectId: projection.thread.projectId,
       });
+      if (result.declined) {
+        return {
+          status: "failed" as const,
+          message: "The model declined to write a title for this thread.",
+        };
+      }
       const generatedTitle = result.title.trim();
       if (generatedTitle === UNTITLED_THREAD_TITLE || generatedTitle === "New thread") {
         return yield* failed("The model returned a placeholder title.");

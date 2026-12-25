@@ -1,5 +1,6 @@
 import { useIsFocused } from "@react-navigation/native";
-import { type EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useEffect } from "react";
 
 import { retainMobileBackgroundScope } from "../../connection/background-activity";

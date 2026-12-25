@@ -1,4 +1,4 @@
-import type { ProviderInteractionMode } from "@t3tools/contracts";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { McpToolExposureMode, T3AgentTools } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
@@ -105,6 +105,20 @@ export interface T3AcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
+export function t3AcpInstructions(state: T3AcpInstructionState): string {
+  const systemPrompt = t3OrchestrationSystemPrompt(state.tools);
+  return [
+    state.interactionMode === "plan"
+      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    ...(systemPrompt === undefined ? [] : [systemPrompt.trim()]),
+    ...(state.toolExposure === "deferred-proxy" && Object.values(state.tools).some(Boolean)
+      ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+      : []),
+    ...(state.tools.threads ? [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS] : []),
+  ].join("\n\n");
+}
+
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
@@ -122,18 +136,7 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  const systemPrompt = t3OrchestrationSystemPrompt(tools);
-  const instructions = [
-    interactionMode === "plan"
-      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(systemPrompt === undefined ? [] : [systemPrompt.trim()]),
-    ...(input.state.toolExposure === "deferred-proxy" && Object.values(tools).some(Boolean)
-      ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-      : []),
-    ...(tools.threads ? [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS] : []),
-  ];
-  return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `<t3_code_instructions>\n${t3AcpInstructions(input.state)}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
 const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;

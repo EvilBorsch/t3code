@@ -1,8 +1,5 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,

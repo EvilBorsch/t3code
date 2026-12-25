@@ -9,14 +9,11 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type DesktopOpenWorkspaceIntent,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type ScopedProjectRef,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { DesktopOpenWorkspaceIntent } from "@t3tools/contracts/ipc";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { mSource as m, msg } from "gt-react";
 
 import { resolveDefaultProviderModelSelection } from "../providerInstances";

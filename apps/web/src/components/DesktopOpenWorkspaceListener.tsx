@@ -1,4 +1,5 @@
-import type { DesktopOpenWorkspaceIntent, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopOpenWorkspaceIntent } from "@t3tools/contracts/ipc";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useAtomValue } from "@effect/atom-react";

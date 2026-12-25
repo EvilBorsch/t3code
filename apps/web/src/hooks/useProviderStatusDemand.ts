@@ -1,4 +1,5 @@
-import { type EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useEffect } from "react";
 
 import { retainBackgroundScope } from "../lib/backgroundActivityReporter";

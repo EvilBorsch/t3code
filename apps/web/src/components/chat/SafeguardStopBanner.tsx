@@ -1,6 +1,7 @@
 import { msg, T } from "gt-react";
 import type { SafeguardStop } from "@t3tools/client-runtime/state/thread-safeguard-stop";
-import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
 

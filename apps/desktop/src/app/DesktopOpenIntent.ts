@@ -1,4 +1,4 @@
-import type { DesktopOpenWorkspaceIntent } from "@t3tools/contracts";
+import type { DesktopOpenWorkspaceIntent } from "@t3tools/contracts/ipc";
 import {
   clearPendingDesktopOpenWorkspace,
   parseDesktopOpenWorkspaceArgs,

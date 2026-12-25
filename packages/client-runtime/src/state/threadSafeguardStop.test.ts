@@ -1,4 +1,4 @@
-import { SAFEGUARD_STOPPED_ERROR_CODE } from "@t3tools/contracts";
+import { SAFEGUARD_STOPPED_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Now } from "./orchestrationV2TestFixtures.ts";

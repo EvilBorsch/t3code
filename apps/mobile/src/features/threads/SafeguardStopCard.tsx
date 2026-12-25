@@ -6,7 +6,7 @@ import {
   messageDraftWithoutAttachments,
 } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import { isSafeguardStopped } from "@t3tools/client-runtime/state/thread-status";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";

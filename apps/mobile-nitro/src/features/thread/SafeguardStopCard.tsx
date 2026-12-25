@@ -5,7 +5,7 @@ import {
   messageDraftWithoutAttachments,
 } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import { isSafeguardStopped } from "@t3tools/client-runtime/state/thread-status";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
