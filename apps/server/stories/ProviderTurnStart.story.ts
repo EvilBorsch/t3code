@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SAFEGUARD_STOPPED_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
@@ -30,7 +31,7 @@ describe("Spec: Provider turn startup", () => {
         Story.when(Thread.continue(thread)),
         accepted
           ? [
-              Story.call(Provider.resumeTurn, { threadId: thread }),
+              Story.call(Provider.resumeTurn, { threadId: thread, allowSafeguardFallback: false }),
               Story.succeed(Provider.resumeTurn),
               Story.emit(Provider.turnRunning(thread)),
             ]
@@ -39,6 +40,42 @@ describe("Spec: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect("continuing a safeguard stop allows the fallback model for that turn only", () => {
+    const thread = Thread.ref("safeguard-stop");
+    const safeguardStop = Provider.turnFailed(thread, {
+      message: "Claude Code: API Error: Opus 5.6's safeguards flagged this session.",
+      code: SAFEGUARD_STOPPED_ERROR_CODE,
+    });
+    return story(
+      Story.runningTurn(thread, "Original request"),
+      Story.emit(safeguardStop),
+      Story.runs(thread, ["failed"]),
+
+      Story.when(Thread.continue(thread)),
+      Story.call(Provider.resumeTurn, { threadId: thread, allowSafeguardFallback: true }),
+      Story.succeed(Provider.resumeTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.when(Thread.restart(thread, "Focus on the tests")),
+      Story.turnInterrupts(thread),
+      Story.call(Provider.startTurn, { threadId: thread, allowSafeguardFallback: true }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["failed", "completed"]),
+
+      Story.when(Thread.send(thread, "Next request")),
+      Story.call(Provider.startTurn, {
+        threadId: thread,
+        text: "Next request",
+        allowSafeguardFallback: false,
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(safeguardStop),
+      Story.runs(thread, ["failed", "completed", "failed"]),
+    );
+  });
 
   it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
     Effect.gen(function* () {

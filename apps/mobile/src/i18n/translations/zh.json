@@ -7310,6 +7310,7 @@
   "d2af39471b8dddef": "改写消息，或切换到其他模型。分叉不会复制附件。",
   "8234e46845d8d814": "改写消息，或切换到其他模型。",
   "f2966e0b26b3231a": "在分叉中编辑",
+  "df00cde8cec94dca": "使用备用模型继续",
   "b4f0697d41a04e5d": "已被 Claude 的安全防护停止",
   "2cd3d4e90240b212": "Agent pull request tools",
   "3ca01685dd8a45df": "Agent visual replies",

@@ -19,6 +19,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import type { SafeguardStop } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
@@ -364,6 +365,7 @@ export interface ThreadDetailScreenProps {
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
+  readonly onContinueSafeguardStop: ((stop: SafeguardStop) => Promise<void>) | null;
   readonly missingWorkspace?: ReturnType<typeof useMissingWorkspace>;
   readonly offersSideChat: boolean;
   readonly onSendMessage: (
@@ -2109,6 +2111,7 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       draftKey={props.composerDraftKey ?? selectedThreadKey}
                       canOperateThread={props.canOperateThread}
+                      onContinue={props.onContinueSafeguardStop}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

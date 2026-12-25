@@ -16,6 +16,7 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
+import type { SafeguardStop } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import {
   type EnvironmentId,
   type RunId,
@@ -182,7 +183,11 @@ export function stopThread(ref: ThreadRef, runId: RunId) {
 }
 
 /** apps/mobile's Resume: continues a stopped or usage-limited run, else releases the held queue. */
-export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection | null) {
+export async function resumeThreadRun(
+  ref: ThreadRef,
+  modelSelection: ModelSelection | null,
+  stop?: SafeguardStop,
+) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   if (thread === null) return null;
   const { projection } = thread;
@@ -199,11 +204,11 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime),
+    resumableRunId: stop?.runId ?? deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
-    modelSelection,
+    modelSelection: stop?.modelSelection ?? modelSelection,
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),
     setRuntimeMode: command(threadEnvironment.setRuntimeMode),

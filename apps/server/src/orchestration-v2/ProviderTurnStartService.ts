@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
+  SAFEGUARD_STOPPED_ERROR_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   findProviderHandoffAtRewindBoundary,
@@ -110,6 +111,7 @@ import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -3708,6 +3710,19 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      const continuedRun = projection.runs.find(
+        (candidate) => candidate.id === run.manualContinuationOfRunId,
+      );
+      const allowSafeguardFallback =
+        continuedRun !== undefined &&
+        latestRootProviderFailure(
+          continuedRun,
+          yield* projectionStore.getNodeErrorItems(
+            input.threadId,
+            continuedRun.id,
+            continuedRun.rootNodeId,
+          ),
+        )?.code === SAFEGUARD_STOPPED_ERROR_CODE;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3743,6 +3758,7 @@ export const layer: Layer.Layer<
         ),
         providerTurnOrdinal: nextProviderTurnOrdinal(projection, providerThread.id, attempt.id),
         resume: manualResume && unsentResumeMessage === undefined,
+        allowSafeguardFallback,
         nativeThreadHasTurns:
           acceptedAttempts.some(
             (source) =>

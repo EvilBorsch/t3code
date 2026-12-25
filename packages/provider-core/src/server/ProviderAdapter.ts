@@ -679,6 +679,8 @@ export interface ProviderAdapterTurnInput {
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
   readonly resume?: true;
+  /** Пользователь продолжил остановленный защитой ход и согласен на запасную модель в нём. */
+  readonly allowSafeguardFallback?: boolean;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;

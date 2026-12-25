@@ -605,8 +605,21 @@ ChatView reads it through `selectSafeguardStop` (`threadSelections.ts`). The not
 `SafeguardStopCard.tsx` in both mobile apps. The banner's rewind target needs the full timeline rows, not ChatView's
 filtered ones, or a turn that background work started is dropped with the stopped one. `rewindToMessage` became `restoreMessageToDraft`, which a fork calls
 without a rewind. `stableClaudeQueryOptions` drops `switchModelsOnFlag`, so upstream's recorded Claude transcripts keep
-matching. Tests: "reports terminal API failure for safeguard refusal", "stops on a safeguard by default"
-(`ClaudeAdapter.test.ts`), `threadSafeguardStop.test.ts`, "editing the stopped message keeps the turn a background task
+matching.
+
+**Continue on fallback model** sends the ordinary `manualContinuationOfRunId`; continuing a run that ended with
+`SAFEGUARD_STOPPED_ERROR_CODE` is the consent, so the protocol is unchanged. `ProviderTurnStartService` reads the
+continued run's error and sets `allowSafeguardFallback` on the turn; only `ClaudeAdapter` reads it. A resumed turn always
+opens a new process, there with `switchModelsOnFlag: true`. The next turn reopens the process, or, when background work or
+a wakeup would be lost, turns the flag off through `applyFlagSettings`. Claude Code picks the fallback model, T3 keeps no
+table of them. `deriveResumableRunId` must not return a safeguard stop: the composer's Resume and Enter are not consent.
+The clients send the stopped run's model, not the composer's pick. A continuation has its own empty message, so
+`deriveSafeguardStop` looks past it for the one to reword.
+
+Tests: "reports terminal API failure for safeguard refusal", "stops on a safeguard by default", "a continued safeguard
+stop may fall back, and the next message stops again in $name" (`ClaudeAdapter.test.ts`), "continuing a safeguard stop
+allows the fallback model for that turn only" (`ProviderTurnStart.story.ts`), "continuing a safeguard stop keeps the
+stopped turn's model and releases the held queue" (`ChatView.browser.test.tsx`), `threadSafeguardStop.test.ts`, "editing the stopped message keeps the turn a background task
 started before it" (`ChatView.browser.test.tsx`), `SafeguardStopBanner.browser.test.tsx`, "keeps a safeguard stop waiting on the user after the
 thread was opened" (`threadInbox.test.ts`).
 

@@ -6,18 +6,19 @@ import { deriveSafeguardStop } from "./threadSafeguardStop.ts";
 
 type Projection = Parameters<typeof deriveSafeguardStop>[0];
 
-/** Ходы по порядку: код ошибки, кто начал ход, загружена ли строка с ошибкой. */
+/** Ходы по порядку: код ошибки, кто начал ход, продолжает ли он прошлый, загружена ли строка с ошибкой. */
 function projection(
   outcomes: ReadonlyArray<{
     readonly failure?: string;
     readonly by?: "user" | "agent";
+    readonly continuesPrevious?: boolean;
     readonly errorLoaded?: boolean;
   }>,
   forkedFrom: Projection["thread"]["forkedFrom"] = null,
 ): Projection {
   return {
     thread: { forkedFrom },
-    runs: outcomes.map(({ failure }, index) => ({
+    runs: outcomes.map(({ failure, continuesPrevious }, index) => ({
       id: `run-${index}`,
       threadId: "thread",
       ordinal: index + 1,
@@ -26,6 +27,7 @@ function projection(
       status: failure === undefined ? "completed" : "failed",
       startedAt: v2Now,
       completedAt: v2Now,
+      ...(continuesPrevious ? { manualContinuationOfRunId: `run-${index - 1}` } : {}),
     })),
     messages: outcomes.map(({ by = "user" }, index) => ({
       id: `message-${index}`,
@@ -79,6 +81,11 @@ describe("deriveSafeguardStop", () => {
     {
       name: "keeps the user's message when a background wake was stopped after it",
       input: projection([{}, stopped, { ...stopped, by: "agent" }]),
+      expected: { message: "message-1", forkFrom: { sourceThreadId: "thread", runId: "run-0" } },
+    },
+    {
+      name: "keeps the user's message when the continued turn was stopped too",
+      input: projection([{}, stopped, { ...stopped, continuesPrevious: true }]),
       expected: { message: "message-1", forkFrom: { sourceThreadId: "thread", runId: "run-0" } },
     },
     {

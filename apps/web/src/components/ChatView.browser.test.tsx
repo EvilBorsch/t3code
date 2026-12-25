@@ -14,6 +14,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  SAFEGUARD_STOPPED_ERROR_CODE,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -74,6 +75,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { act, render, stubGlobal } from "../../test/render";
@@ -1351,6 +1353,69 @@ function toNotification({
   };
 }
 
+it("continuing a safeguard stop keeps the stopped turn's model and releases the held queue", async () => {
+  const opus = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-6" };
+  const history = threadWithHistory("safeguard-continue", 2, opus);
+  const stoppedRun = { ...history.runs[1]!, status: "failed" as const };
+  const heldRun = {
+    ...stoppedRun,
+    id: RunId.make("held-run"),
+    ordinal: 3,
+    userMessageId: MessageId.make("held-user"),
+    status: "queued" as const,
+    queueHeld: true,
+    startedAt: null,
+    completedAt: null,
+  };
+  const thread: FakeThread = {
+    ...history,
+    // Пока тред стоял, в нём выбрали другого провайдера.
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runs: [history.runs[0]!, stoppedRun, heldRun],
+    items: [
+      ...history.items.slice(0, -1),
+      {
+        id: TurnItemId.make("safeguard-stop"),
+        threadId: history.id,
+        runId: stoppedRun.id,
+        nodeId: stoppedRun.rootNodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 3,
+        startedAt: stoppedRun.startedAt,
+        completedAt: stoppedRun.completedAt,
+        updatedAt: stoppedRun.requestedAt,
+        type: "error",
+        status: "failed",
+        title: "Turn failed",
+        failure: {
+          class: "provider_error",
+          message: "Claude Code: API Error: Opus 5.6's safeguards flagged this session.",
+          code: SAFEGUARD_STOPPED_ERROR_CODE,
+          retryable: null,
+        },
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+
+  await page.getByRole("button", { name: "Continue on fallback model" }).click();
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("queue.resume"),
+  );
+  expect(dispatchedCommands()).toContainEqual(
+    expect.objectContaining({
+      type: "message.dispatch",
+      manualContinuationOfRunId: stoppedRun.id,
+      modelSelection: opus,
+    }),
+  );
+});
+
 it("editing the stopped message keeps the turn a background task started before it", async () => {
   const history = threadWithHistory("safeguard-stop", 3);
   const thread = {
@@ -1371,7 +1436,12 @@ it("editing the stopped message keeps the turn a background task started before 
       {
         safeguardStopBannerItem(
           {
-            stop: { runId: thread.runs[2]!.id, message: null, forkFrom: null },
+            stop: {
+              runId: thread.runs[2]!.id,
+              modelSelection: thread.runs[2]!.modelSelection,
+              message: null,
+              forkFrom: null,
+            },
             editMessage: {
               threadRef: scopeThreadRef(ENVIRONMENT_ID, thread.id),
               messageId: thread.runs[2]!.userMessageId,
@@ -1390,6 +1460,7 @@ it("editing the stopped message keeps the turn a background task started before 
               onEdit,
             },
             onEditInFork: null,
+            onContinue: null,
             onSwitchModel: null,
           },
           mSource,

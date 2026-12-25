@@ -50,6 +50,7 @@ T3 Code stops the thread instead of letting Claude continue on a fallback model.
 
 - **Edit message** (web and desktop): Rewinds the thread to before the message and puts it back in the composer.
 - **Edit in a fork**: Forks the thread from the previous answer and puts the message, unsent, in the fork's composer. The original thread keeps its **Needs you**. Mobile copies the text without attachments.
+- **Continue on fallback model**: Picks up where Claude stopped and, if the safeguards flag it again, lets Claude Code move the thread to its fallback model. This applies to that turn only: the next flagged message stops the thread again.
 - **Switch model**: Opens the model picker, including other providers. Your next message continues the thread there.
 
 To let Claude switch models on its own, set **When safeguards flag a message** to **Switch to a fallback model** in the Claude instance settings. This setting overrides `switchModelsOnFlag` in Claude's own user and project settings. A `--settings` launch argument that sets it wins over both.

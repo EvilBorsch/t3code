@@ -17,7 +17,7 @@ import { git, gitLines } from "./check-changed.ts";
 const UPSTREAM_REPOSITORY = "pingdotgg/t3code";
 const FORK_DELTA_DOC = "diff_with_master.md";
 const RETIRED_TESTS_SECTION = "Retired fork tests";
-const TEST_FILES = ["*.test.ts", "*.test.tsx"];
+const TEST_FILES = ["*.test.ts", "*.test.tsx", "*.story.ts"];
 const SOURCE_FILES = ["*.ts", "*.tsx", ...TEST_FILES.map((glob) => `:!${glob}`)];
 
 // it("…", it.effect("…", а также название после it.effect.each(…)("…",

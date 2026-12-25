@@ -3050,6 +3050,7 @@ export function makeClaudeQueryOptions(input: {
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
    */
   readonly claudeInChrome?: boolean;
+  readonly allowsSafeguardFallback?: boolean;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -3095,6 +3096,7 @@ export function makeClaudeQueryOptions(input: {
       ? {}
       : { switchModelsOnFlag: input.settings.safeguardAction === "switchModel" }),
     ...(typeof input.sdkSettings === "object" ? input.sdkSettings : {}),
+    ...(input.allowsSafeguardFallback === true ? { switchModelsOnFlag: true } : {}),
     ...compiledSelection.settings,
   } as ClaudeSdkSettings;
   const querySettings =
@@ -6492,6 +6494,8 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   readonly backgroundWorkPolicyKey: string;
+  /** Разрешена ли процессу запасная модель вопреки настройке; согласие даётся на один ход. */
+  allowsSafeguardFallback: boolean;
   readonly mcpToolsFingerprint: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
@@ -16622,6 +16626,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
+          const allowsSafeguardFallback = turnInput.allowSafeguardFallback === true;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
           let replaceIdleProcess = false;
@@ -16645,8 +16650,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // The SDK fixes suggestions at launch. Resume with the new option only when no work
             // would be lost, and keep a warm query enabled across automated wakes while the setting is on.
             if (
-              existing.options.promptSuggestions !== promptSuggestions &&
-              (promptSuggestions || !promptSuggestionsSetting) &&
+              (existing.allowsSafeguardFallback !== allowsSafeguardFallback ||
+                (existing.options.promptSuggestions !== promptSuggestions &&
+                  (promptSuggestions || !promptSuggestionsSetting))) &&
               !keepsWork &&
               !heldTurnNotificationsByNativeThread.has(nativeThreadId) &&
               !sessionCronsByNativeThread.has(nativeThreadId) &&
@@ -16748,6 +16754,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         : Effect.fail(error),
                   }),
                 );
+            }
+            // Процесс, который держит фоновая работа, не перезапустить: согласие меняется на ходу.
+            if (existing.allowsSafeguardFallback !== allowsSafeguardFallback) {
+              yield* existing.query.applyFlagSettings({
+                switchModelsOnFlag:
+                  allowsSafeguardFallback ||
+                  adapterOptions.settings.safeguardAction === "switchModel",
+              });
+              existing.allowsSafeguardFallback = allowsSafeguardFallback;
             }
             if (
               (yield* Ref.get(queryContext)) === existing &&
@@ -16907,6 +16922,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
+            allowsSafeguardFallback,
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
@@ -17004,6 +17020,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
+            allowsSafeguardFallback,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,
             pendingSelection: undefined,

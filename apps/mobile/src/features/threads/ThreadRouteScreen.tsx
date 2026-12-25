@@ -15,6 +15,7 @@ import {
   isBackgroundWorkRefusal,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import type { SafeguardStop } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
   StackActions,
@@ -1148,15 +1149,15 @@ function ThreadRouteContent(
     });
   });
 
-  const handleResumeQueue = async () => {
+  const handleResumeQueue = async (stop?: SafeguardStop) => {
     if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
       thread: selectedThread,
-      resumableRunId: composer.resumableRunId,
+      resumableRunId: stop?.runId ?? composer.resumableRunId,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
-      modelSelection: composer.modelSelection,
+      modelSelection: stop?.modelSelection ?? composer.modelSelection,
       messageId: MessageId.make(uuidv4()),
       createdAt: new Date().toISOString(),
       setRuntimeMode: setThreadRuntimeMode,
@@ -1763,6 +1764,7 @@ function ThreadRouteContent(
         onStopThread={handleRequestStopThread}
         missingWorkspace={missingWorkspace}
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
+        onContinueSafeguardStop={missingWorkspace === null ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}

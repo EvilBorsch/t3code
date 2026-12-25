@@ -3,11 +3,13 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   deriveSafeguardStop,
   messageDraftWithoutAttachments,
+  type SafeguardStop,
 } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import { isSafeguardStopped } from "@t3tools/client-runtime/state/thread-status";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
+import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
@@ -21,21 +23,28 @@ export function SafeguardStopCard(props: {
   readonly thread: Pick<EnvironmentThreadShell, "runtime">;
   readonly threadRef: ScopedThreadRef;
   readonly canOperate: boolean;
+  readonly onContinue: ((stop: SafeguardStop) => Promise<void>) | null;
 }) {
   // На структуру треда подписывается только остановленный тред.
   return isSafeguardStopped(props.thread.runtime) ? (
-    <SafeguardStopCardContent threadRef={props.threadRef} canOperate={props.canOperate} />
+    <SafeguardStopCardContent
+      threadRef={props.threadRef}
+      canOperate={props.canOperate}
+      onContinue={props.onContinue}
+    />
   ) : null;
 }
 
 function SafeguardStopCardContent(props: {
   readonly threadRef: ScopedThreadRef;
   readonly canOperate: boolean;
+  readonly onContinue: ((stop: SafeguardStop) => Promise<void>) | null;
 }) {
-  const { threadRef, canOperate } = props;
+  const { threadRef, canOperate, onContinue } = props;
   const theme = useTheme();
   const m = useMessages();
   const { fork, busy } = useForkFromRun(threadRef);
+  const [continuing, setContinuing] = useState(false);
   const structure = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const stop = structure === null ? null : deriveSafeguardStop(structure.projection);
   if (stop === null) return null;
@@ -85,6 +94,16 @@ function SafeguardStopCardContent(props: {
               }
             />
           ) : null}
+          {onContinue === null ? null : (
+            <CardAction
+              label={m(msg("Continue on fallback model"))}
+              disabled={continuing}
+              onPress={() => {
+                setContinuing(true);
+                void onContinue(stop).finally(() => setContinuing(false));
+              }}
+            />
+          )}
           <CardAction
             label={m(msg("Switch model"))}
             disabled={false}

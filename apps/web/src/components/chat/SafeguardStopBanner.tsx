@@ -3,7 +3,7 @@ import type { SafeguardStop } from "@t3tools/client-runtime/state/thread-safegua
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ShieldAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import {
@@ -30,11 +30,12 @@ export function safeguardStopBannerItem(
     readonly stop: SafeguardStop;
     readonly editMessage: EditMessageAction | null;
     readonly onEditInFork: (() => Promise<void>) | null;
+    readonly onContinue: (() => Promise<void>) | null;
     readonly onSwitchModel: (() => void) | null;
   },
   resolve: MessageResolver,
 ): ComposerBannerStackItem {
-  const { stop, editMessage, onEditInFork, onSwitchModel } = input;
+  const { stop, editMessage, onEditInFork, onContinue, onSwitchModel } = input;
   return {
     id: `safeguard-stop:${stop.runId}`,
     variant: "warning",
@@ -47,7 +48,16 @@ export function safeguardStopBannerItem(
     actions: (
       <>
         {editMessage === null ? null : <EditMessageButton {...editMessage} />}
-        {onEditInFork === null ? null : <EditInForkButton onEditInFork={onEditInFork} />}
+        {onEditInFork === null ? null : (
+          <PendingActionButton onAction={onEditInFork}>
+            <T>Edit in a fork</T>
+          </PendingActionButton>
+        )}
+        {onContinue === null ? null : (
+          <PendingActionButton onAction={onContinue}>
+            <T>Continue on fallback model</T>
+          </PendingActionButton>
+        )}
         {onSwitchModel === null ? null : (
           <Button size="xs" variant="ghost" onClick={onSwitchModel}>
             <T>Switch model</T>
@@ -76,7 +86,11 @@ function EditMessageButton({ threadRef, messageId, checkpoints, onEdit }: EditMe
   );
 }
 
-function EditInForkButton({ onEditInFork }: { readonly onEditInFork: () => Promise<void> }) {
+/** Не даёт запустить действие второй раз, пока идёт первое. */
+function PendingActionButton(props: {
+  readonly onAction: () => Promise<void>;
+  readonly children: ReactNode;
+}) {
   const [busy, setBusy] = useState(false);
   return (
     <Button
@@ -85,10 +99,10 @@ function EditInForkButton({ onEditInFork }: { readonly onEditInFork: () => Promi
       disabled={busy}
       onClick={() => {
         setBusy(true);
-        void onEditInFork().finally(() => setBusy(false));
+        void props.onAction().finally(() => setBusy(false));
       }}
     >
-      <T>Edit in a fork</T>
+      {props.children}
     </Button>
   );
 }

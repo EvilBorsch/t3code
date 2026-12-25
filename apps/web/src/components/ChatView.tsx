@@ -3215,6 +3215,10 @@ export default function ChatView(props: ChatViewProps) {
           message === undefined || forkFrom === null || !canForkInView
             ? null
             : () => onForkFromRunStable({ ...forkFrom, draftMessage: message }),
+        onContinue:
+          canAct && missingWorkspace === null
+            ? () => onContinueSafeguardStopStable(safeguardStop)
+            : null,
         onSwitchModel: canAct ? openModelPickerStable : null,
       },
       messages,
@@ -3652,7 +3656,7 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
-  const { onResume, isResuming } = useComposerResume({
+  const { onResume, onContinueSafeguardStop, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -3769,6 +3773,7 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
+  const onContinueSafeguardStopStable = useStableCallback(onContinueSafeguardStop);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
   const readPromptHistoryStable = useStableCallback(readPromptHistory);

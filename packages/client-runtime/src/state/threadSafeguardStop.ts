@@ -1,4 +1,5 @@
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { SAFEGUARD_STOPPED_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
 import {
   replaceComposerContextReferences,
@@ -14,6 +15,8 @@ import { canForkFromRun } from "./threadWorkflows.ts";
 
 export interface SafeguardStop {
   readonly runId: RunId;
+  /** Модель остановленного хода: в поле ввода к этому времени могли выбрать другую. */
+  readonly modelSelection: ModelSelection;
   /** Последнее сообщение пользователя в остановленных подряд ходах; null, если его там нет. */
   readonly message: ThreadStructure["messages"][number] | null;
   /** Последний ход до остановки, от которого можно форкнуть. */
@@ -29,15 +32,19 @@ export function deriveSafeguardStop(
   const stopped = latestExecutedRun(projection.runs);
   if (stopped === null || failureCode(stopped) !== SAFEGUARD_STOPPED_ERROR_CODE) return null;
 
-  // Фоновая задача могла разбудить тред после остановки и получить тот же отказ.
+  // После остановки тред могли разбудить фоновая задача или кнопка продолжения и получить тот же
+  // отказ; у продолжения своё пустое сообщение, править нужно исходное.
   let message: SafeguardStop["message"] = null;
   let run: typeof stopped | null = stopped;
   let earlierRuns = projection.runs;
   while (run !== null && message === null && failureCode(run) === SAFEGUARD_STOPPED_ERROR_CODE) {
-    const { id, userMessageId } = run;
+    const { id, userMessageId, manualContinuationOfRunId } = run;
     message =
       projection.messages.find(
-        (candidate) => candidate.id === userMessageId && candidate.createdBy === "user",
+        (candidate) =>
+          candidate.id === userMessageId &&
+          candidate.createdBy === "user" &&
+          manualContinuationOfRunId === undefined,
       ) ?? null;
     earlierRuns = earlierRuns.filter((candidate) => candidate.id !== id);
     run = latestExecutedRun(earlierRuns);
@@ -55,6 +62,7 @@ export function deriveSafeguardStop(
   const { forkedFrom } = projection.thread;
   return {
     runId: stopped.id,
+    modelSelection: stopped.modelSelection,
     message,
     forkFrom:
       previous !== null

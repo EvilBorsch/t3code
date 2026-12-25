@@ -2,8 +2,10 @@ import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { SafeguardStop } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -85,10 +87,14 @@ export function useComposerResume(input: ComposerResumeInput) {
   const isResuming = resumingThreadKeys.has(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
-  const onResume = async () => {
+  const startResume = async (
+    continuation: {
+      readonly runId: RunId;
+      readonly modelSelection: ModelSelection | undefined;
+    } | null,
+  ) => {
     if (
       !activeThread ||
-      !canResume ||
       isSendBusy ||
       isResuming ||
       isRevertingCheckpoint ||
@@ -104,12 +110,10 @@ export function useComposerResume(input: ComposerResumeInput) {
     setThreadError(threadId, null);
     // Commands settle into a result, so this always runs.
     const resume = async () => {
-      if (resumableRunId === null) {
+      if (continuation === null) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
-      // Read before the first await: the composer follows the route, so after the user switches
-      // threads it holds the other thread's model.
-      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+      const { runId, modelSelection } = continuation;
       const createdAt = new Date().toISOString();
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId,
@@ -125,7 +129,7 @@ export function useComposerResume(input: ComposerResumeInput) {
         environmentId,
         input: {
           threadId,
-          manualContinuationOfRunId: resumableRunId,
+          manualContinuationOfRunId: runId,
           ...(modelSelection ? { modelSelection } : {}),
           message: {
             messageId: newMessageId(),
@@ -163,5 +167,22 @@ export function useComposerResume(input: ComposerResumeInput) {
     });
   };
 
-  return { onResume, isResuming };
+  const onResume = async () => {
+    if (!canResume) return;
+    await startResume(
+      resumableRunId === null
+        ? null
+        : {
+            runId: resumableRunId,
+            // Read before the first await: the composer follows the route, so after the user
+            // switches threads it holds the other thread's model.
+            modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+          },
+    );
+  };
+
+  /** Обычный Resume этого не делает: продолжить остановку защиты — согласиться на запасную модель. */
+  const onContinueSafeguardStop = (stop: SafeguardStop) => startResume(stop);
+
+  return { onResume, onContinueSafeguardStop, isResuming };
 }

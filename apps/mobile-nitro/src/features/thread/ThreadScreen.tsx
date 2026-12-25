@@ -1,4 +1,5 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import type { SafeguardStop } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -525,11 +526,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     void stopThread(threadRef, runId);
   };
   const missingWorkspace = useMissingWorkspace(shell);
-  const resume = async () => {
+  const resume = async (stop?: SafeguardStop) => {
     if (missingWorkspace !== null) return;
     const result = await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+      stop,
     );
     if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
@@ -1268,6 +1270,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   });
   const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
   const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
+  const continueSafeguardStop = useCallback(
+    (stop: SafeguardStop) => runHandlersRef.current.resume(stop),
+    [],
+  );
   const composerApprovals =
     userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
   const composerRun = useMemo(
@@ -1306,7 +1312,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         {shell ? (
-          <SafeguardStopCard thread={shell} threadRef={threadRef} canOperate={canOperate} />
+          <SafeguardStopCard
+            thread={shell}
+            threadRef={threadRef}
+            canOperate={canOperate}
+            onContinue={missingWorkspace === null ? continueSafeguardStop : null}
+          />
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />
         {guestShare !== null ? (
@@ -1350,6 +1361,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       backgroundTasks.length,
       canOperate,
       canUseInspectorColumn,
+      continueSafeguardStop,
       environmentId,
       guestShare,
       hasSubagents,

@@ -8785,6 +8785,54 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { name: "a new process", backgroundWork: false, processes: 3, liveWrites: [] },
+    {
+      name: "the process its background work keeps",
+      backgroundWork: true,
+      processes: 2,
+      liveWrites: [{ switchModelsOnFlag: false }],
+    },
+  ])(
+    "a continued safeguard stop may fall back, and the next message stops again in $name",
+    ({ backgroundWork, processes, liveWrites }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const flagged = yield* h.startTurn("Audit the login form.");
+        assert.deepInclude(h.claude.latestOptions()?.settings, { switchModelsOnFlag: false });
+        yield* h.claude.emit(
+          F.result({
+            result: "API Error: Opus 5.6's safeguards flagged this session.",
+            isError: true,
+            terminalReason: "api_error",
+            stopReason: "refusal",
+          }),
+        );
+        yield* h.awaitTerminal(1);
+
+        const { message, ...turn } = flagged;
+        yield* h.runtime.resumeTurn!({
+          ...turn,
+          runId: RunId.make("run-safeguard-continuation"),
+          attemptId: RunAttemptId.make("attempt-safeguard-continuation"),
+          providerTurnOrdinal: 2,
+          allowSafeguardFallback: true,
+          messageId: message.messageId,
+        });
+        assert.equal(h.claude.processCount(), 2);
+        assert.deepInclude(h.claude.latestOptions()?.settings, { switchModelsOnFlag: true });
+        if (backgroundWork) yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* h.finishTurn("Audited.");
+
+        yield* h.startTurn("Now the signup form.", { providerTurnOrdinal: 3 });
+        assert.equal(h.claude.processCount(), processes);
+        assert.deepInclude(h.claude.latestOptions()?.settings, {
+          switchModelsOnFlag: backgroundWork,
+        });
+        assert.deepEqual(h.claude.flagSettingsWrites(), liveWrites);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes the session a /clear selected after the Claude process is replaced", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();

@@ -234,7 +234,10 @@ export const make = (input: {
                 turn: ProviderAdapter.ProviderAdapterResumeTurnInput,
               ) {
                 const startedAt = yield* DateTime.now;
-                yield* calls.suspend("resumeTurn", threadOf(turn.providerThread));
+                yield* calls.suspend("resumeTurn", {
+                  ...threadOf(turn.providerThread),
+                  allowSafeguardFallback: turn.allowSafeguardFallback === true,
+                });
                 rememberTurn(turn, startedAt);
               }),
             }
@@ -254,6 +257,7 @@ export const make = (input: {
             pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
               (task) => task.taskId,
             ),
+            allowSafeguardFallback: turn.allowSafeguardFallback === true,
             raw: turn,
           });
           yield* turn.onPromptOffer ?? Effect.void;

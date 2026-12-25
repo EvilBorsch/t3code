@@ -4,10 +4,12 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   deriveSafeguardStop,
   messageDraftWithoutAttachments,
+  type SafeguardStop,
 } from "@t3tools/client-runtime/state/thread-safeguard-stop";
 import { isSafeguardStopped } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 
@@ -21,6 +23,7 @@ type SafeguardStopCardProps = {
   readonly environmentId: EnvironmentId;
   readonly draftKey: string;
   readonly canOperateThread: boolean;
+  readonly onContinue: ((stop: SafeguardStop) => Promise<void>) | null;
 };
 
 export function SafeguardStopCard(props: SafeguardStopCardProps) {
@@ -29,10 +32,11 @@ export function SafeguardStopCard(props: SafeguardStopCardProps) {
 }
 
 function SafeguardStopCardContent(props: SafeguardStopCardProps) {
-  const { thread, environmentId, draftKey, canOperateThread } = props;
+  const { thread, environmentId, draftKey, canOperateThread, onContinue } = props;
   const gt = useGT();
   const navigation = useNavigation();
   const { fork, busy } = useForkFromRun(environmentId, thread.title);
+  const [continuing, setContinuing] = useState(false);
   const structure = useQuietThreadStructure(scopeThreadRef(environmentId, thread.id));
   const stop = structure === null ? null : deriveSafeguardStop(structure.projection);
   if (stop === null) return null;
@@ -64,6 +68,16 @@ function SafeguardStopCardContent(props: SafeguardStopCardProps) {
               onPress={() => fork({ ...forkFrom, draft: messageDraftWithoutAttachments(message) })}
             />
           ) : null}
+          {onContinue === null ? null : (
+            <CardAction
+              label={gt`Continue on fallback model`}
+              disabled={continuing}
+              onPress={() => {
+                setContinuing(true);
+                void onContinue(stop).finally(() => setContinuing(false));
+              }}
+            />
+          )}
           <CardAction
             label={gt`Switch model`}
             disabled={false}

@@ -7759,6 +7759,7 @@
   "d2af39471b8dddef": "Reword the message or switch to another model. The fork does not copy attachments.",
   "8234e46845d8d814": "Reword the message or switch to another model.",
   "f2966e0b26b3231a": "Edit in a fork",
+  "df00cde8cec94dca": "Continue on fallback model",
   "b4f0697d41a04e5d": "Stopped by Claude's safeguards",
   "2cd3d4e90240b212": "Agent pull request tools",
   "3ca01685dd8a45df": "Agent visual replies",

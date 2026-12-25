@@ -727,6 +727,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
   readonly resume?: boolean;
+  readonly allowSafeguardFallback?: boolean;
   readonly loadInheritedBackgroundTurnItems?: () => Effect.Effect<
     ReadonlyArray<InheritedBackgroundTurnItemRoute>,
     unknown
@@ -2748,6 +2749,7 @@ export const layer: Layer.Layer<
             : {
                 restartContinuationOfRunId: input.run.restartContinuationOfRunId,
               }),
+          ...(input.allowSafeguardFallback === true ? { allowSafeguardFallback: true } : {}),
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread,

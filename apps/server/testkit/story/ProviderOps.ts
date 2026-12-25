@@ -37,6 +37,7 @@ interface ResumeThreadCallView extends CallViewBase {
 
 interface ResumeTurnCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
+  readonly allowSafeguardFallback: boolean;
 }
 
 export interface StartTurnCallView extends CallViewBase {
@@ -48,6 +49,7 @@ export interface StartTurnCallView extends CallViewBase {
   readonly cwd: string | null;
   readonly providerThreadId: ProviderThreadId;
   readonly pendingBackgroundTaskIds: ReadonlyArray<string>;
+  readonly allowSafeguardFallback: boolean;
   readonly raw: ProviderAdapter.ProviderAdapterTurnInput;
 }
 
