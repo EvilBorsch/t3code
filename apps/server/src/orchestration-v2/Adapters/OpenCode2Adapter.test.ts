@@ -1018,6 +1018,102 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // 9router отвечает HTTP 503 с retry-after; OpenCode ждёт его сам, но не дольше 15 минут за попытку.
+  const routerError = (message: string) => ({
+    type: "provider.internal",
+    message,
+    status: 503,
+    response: { body: JSON.stringify({ error: { message } }) },
+  });
+
+  it.effect.each([
+    ["30m", 30 * 60],
+    ["21m 54s", 21 * 60 + 54],
+    ["4h 5m 9s", 4 * 3600 + 5 * 60 + 9],
+  ] as const)(
+    "hands a 9router limit that resets after %s to usage-limit recovery",
+    ([wait, waitSeconds]) =>
+      Effect.gen(function* () {
+        const error = routerError(
+          `[codex/gpt-6.3-astra] [429]: The usage limit has been reached (reset after ${wait})`,
+        );
+        const { thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          stepStarted(),
+          retryEv(2, 900_000, error),
+          ...interruptSeq(),
+          execInt(),
+          ...activeSeq(),
+          ...promptSeq(),
+          execStart(),
+          textEnded("msg_resumed", "DONE"),
+          execOk(),
+        ]);
+        const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
+        const { terminal } = yield* thread.turn("hi");
+        assert.equal(terminal.status, "failed");
+        assert.deepInclude(terminal.failure, {
+          class: "usage_limit",
+          message: error.message,
+          code: "provider.internal",
+        });
+        assert.equal(Date.parse(terminal.failure?.resetAt ?? "") - startedAt, waitSeconds * 1_000);
+        assert.equal(terminal.threadDisposition, "reusable");
+        assert.equal(
+          (yield* thread.turn("Continue where you left off.")).terminal.status,
+          "completed",
+        );
+      }),
+  );
+
+  it.effect("lets OpenCode wait out a short 9router limit, then recovers once it gives up", () =>
+    Effect.gen(function* () {
+      const error = routerError(
+        "[codex/gpt-6.3-astra] [429]: The usage limit has been reached (reset after 4m)",
+      );
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        stepStarted(),
+        retryEv(2, 240_000, error),
+        textEnded(ASSISTANT, "DONE"),
+        execOk(),
+        ...promptSeq(),
+        execStart(),
+        stepStarted(),
+        retryEv(2, 2_000, error),
+        execFail(error),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal(errorItems(harness)[0]?.failure?.class, "usage_limit");
+
+      const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
+      const { terminal } = yield* thread.turn("again");
+      assert.equal(terminal.failure?.class, "usage_limit");
+      assert.equal(Date.parse(terminal.failure?.resetAt ?? "") - startedAt, 240_000);
+    }),
+  );
+
+  it.effect.each([
+    "[codex/gpt-6.3-astra] [401]: Provided authentication token is expired (reset after 2m)",
+    "[codex/gpt-5-codex] [400]: The model is not supported when using Codex with a ChatGPT account (reset after 30m)",
+    "[codex/gpt-6.3-astra] [503]: Service temporarily unavailable (reset after 30s)",
+  ])("keeps a 9router failure that is not a limit as a provider error: %s", (message) =>
+    Effect.gen(function* () {
+      const error = routerError(message);
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        retryEv(2, 900_000, error),
+        execFail(error),
+      ]);
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.failure?.class, "provider_error");
+      assert.isUndefined(terminal.failure?.resetAt);
+    }),
+  );
+
   it.effect("parses weekly limit resetAt and ends unknown interrupt reasons", () =>
     Effect.gen(function* () {
       const weekly =

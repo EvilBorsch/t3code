@@ -677,6 +677,27 @@ const isServerFault = (body: string | undefined) =>
     );
   });
 
+// 9router отдаёт исчерпанный лимит как HTTP 503, и OpenCode считает его сбоем сервера. Настоящий
+// статус и срок есть только в тексте: «[codex/…] [429]: … (reset after 21m 54s)».
+const routerLimitWaitMs = (message: string) => {
+  const match =
+    /\] \[429\]: [\s\S]*\(reset after (?=\d)(?:(\d+)h)? ?(?:(\d+)m)? ?(?:(\d+)s)?\)$/.exec(message);
+  if (match === null) return undefined;
+  const [, hours = 0, minutes = 0, seconds = 0] = match;
+  return Duration.toMillis({
+    hours: Number(hours),
+    minutes: Number(minutes),
+    seconds: Number(seconds),
+  });
+};
+const OPENCODE_MAX_RETRY_WAIT_MS = Duration.toMillis("15 minutes");
+const routerLimitResetAt = (message: string, now: DateTime.Utc) => {
+  const milliseconds = routerLimitWaitMs(message);
+  return milliseconds === undefined
+    ? null
+    : DateTime.formatIso(DateTime.add(now, { milliseconds }));
+};
+
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
 const isUsageLimit = (error: {
@@ -687,7 +708,8 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   (error.type === "provider.rate-limit" && !isServerFault(error.response?.body)) ||
-  claudeUsageLimit(error.message) !== undefined;
+  claudeUsageLimit(error.message) !== undefined ||
+  routerLimitWaitMs(error.message) !== undefined;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
 const decodeUsageLimitBody = Schema.decodeUnknownOption(
@@ -1880,6 +1902,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       { attempt, error }: Pick<EventOf<"session.retry.scheduled">["data"], "attempt" | "error">,
       delayMs: number,
     ) {
+      const now = yield* DateTime.now;
+      const failure = makeProviderFailure({
+        message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
+        code: error.type,
+        class: isUsageLimit(error) ? "usage_limit" : "provider_error",
+        retryable: true,
+        resetAt: routerLimitResetAt(error.message, now),
+      });
+      // Повторы до сброса бесполезны и держат ход занятым, поэтому долгий лимит завершает ход, и
+      // после сброса его продолжает T3. Субагента T3 не продолжает, он дожидается сам.
+      if (
+        state.subagent === undefined &&
+        (routerLimitWaitMs(error.message) ?? 0) > OPENCODE_MAX_RETRY_WAIT_MS
+      ) {
+        return yield* failWaitingTurn(state, failure);
+      }
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
@@ -1887,13 +1925,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           maxAttempts: null,
           retryDelayMs: Math.max(0, Math.trunc(delayMs)),
         },
-        failure: makeProviderFailure({
-          message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
-          code: error.type,
-          class: isUsageLimit(error) ? "usage_limit" : "provider_error",
-          retryable: true,
-        }),
-        startedAt: turn.retry?.startedAt ?? (yield* DateTime.now),
+        failure,
+        startedAt: turn.retry?.startedAt ?? now,
       };
       yield* emitRetry(state, turn, "running");
     });
@@ -2885,23 +2918,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    // OpenCode waits forever on unanswered requests; stop that run and keep its end from settling the next.
+    // Завершает ход, который OpenCode держал бы открытым. Конец прерванного запуска придёт позже и не
+    // должен закрыть следующий ход.
+    const failWaitingTurn = Effect.fnUntraced(function* (
+      state: ThreadState,
+      failure: OrchestrationV2ProviderFailure,
+    ) {
+      markUnsettled(state);
+      yield* finishTurn(state, { status: "failed", failure });
+      yield* client.session
+        .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+        .pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true }));
+    });
+
+    // OpenCode waits forever on unanswered requests, so stop that run.
     const abandonRequest = Effect.fnUntraced(function* (state: ThreadState, reason: string) {
       yield* Effect.logWarning("Could not answer an OpenCode request; ending its turn.", {
         reason,
       });
       if (state.active === undefined) return;
-      markUnsettled(state);
-      yield* finishTurn(state, {
-        status: "failed",
-        failure: makeProviderFailure({
+      yield* failWaitingTurn(
+        state,
+        makeProviderFailure({
           message: "OpenCode is waiting on a request T3 Code couldn't answer.",
           class: "provider_error",
         }),
-      });
-      yield* client.session
-        .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-        .pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true }));
+      );
     });
 
     const forgetRequest = Effect.fnUntraced(function* (entry: PendingRequest) {
@@ -3564,7 +3606,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
+              resetAt:
+                claudeUsageLimit(message)?.resetAt ??
+                usageLimitResetAt(response?.body) ??
+                routerLimitResetAt(message, yield* DateTime.now),
             }),
           });
         }
