@@ -690,6 +690,25 @@ Tests: "an agent that reports after each subagent it waits for" (`MessagesTimeli
 an agent wrote while waiting for subagents under its result" (`threadFeed.test.ts`), "keeps the answer before delegated
 tasks report, not every report they woke" (`turnFoldReplies.test.ts`).
 
+## 34. OpenCode threads resume after a 9router limit
+
+**Why.** 9router reports an exhausted limit as HTTP 503 with the real status and wait only in the text:
+`[codex/…] [429]: The usage limit has been reached (reset after 21m 54s)`. OpenCode 2.x types that as
+`provider.internal`, so the thread showed a provider error without a reset time and usage-limit recovery never armed.
+OpenCode also retried on its own for hours, waiting at most 15 minutes at a time.
+
+**What.** The OpenCode 2.x adapter (`packages/provider-opencode/src/server/v2/adapter.ts`) reads the wait from the text
+and reports a `usage_limit` failure with `resetAt`; the existing recovery then resumes the thread after every limit, not
+only the first. Invariants to keep in a merge:
+
+- Only `[429]` is a limit. 9router appends "(reset after …)" to bad tokens, unsupported models, and outages too.
+- A wait over 15 minutes ends the turn at once, so T3 resumes it at the reset. OpenCode sits out shorter ones, and T3
+  takes over when its retries run out.
+- An OpenCode subagent keeps waiting on its own: T3 resumes threads, not subagents.
+
+Tests: the "9router" cases in `OpenCode2Adapter.test.ts`. End to end with the real OpenCode and a stub router:
+`node apps/server/e2e/opencode-router-limit/run.ts`.
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.
