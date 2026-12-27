@@ -98,6 +98,12 @@ export const isBenchmarkingAddressHost = (host: string): boolean => {
   return parts !== null && parts[0] === 198 && parts[1]! >= 18 && parts[1]! <= 19;
 };
 
+/** VPN-туннели (Happ, WireGuard) работают на уровне IP, поэтому ОС сообщает для них нулевой MAC. */
+export const isTunnelMac = (mac: string | undefined): boolean => mac === "00:00:00:00:00:00";
+
+/** В /30 помещаются только прокси-туннель (Happ, sing-box) и его шлюз: другим устройствам он недоступен. */
+export const isPointToPointNetmask = (netmask: string): boolean => netmask === "255.255.255.252";
+
 export const isPrivateNetworkHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   if (

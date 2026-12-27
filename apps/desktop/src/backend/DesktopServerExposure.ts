@@ -2,7 +2,7 @@ import {
   createAdvertisedEndpoint,
   type CreateAdvertisedEndpointInput,
 } from "@t3tools/shared/advertisedEndpoint";
-import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
+import { isBenchmarkingAddressHost, isTunnelMac } from "@t3tools/shared/hostClassification";
 import {
   DesktopServerExposureModeSchema,
   type DesktopServerExposureMode,
@@ -109,12 +109,16 @@ const resolveLanAdvertisedHost = (
         (address) =>
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
-      .map((address) => ({ name, address: address.address })),
+      .map((address) => ({
+        name,
+        address: address.address,
+        hostOnly: isHostOnlyInterface(name) || isTunnelMac(address.mac),
+      })),
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const preferred =
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
+    lanAddresses.find(({ name, hostOnly }) => !hostOnly && !name.startsWith("br-")) ??
+    lanAddresses.find(({ hostOnly }) => !hostOnly) ??
     lanAddresses[0];
   return preferred?.address ?? null;
 };

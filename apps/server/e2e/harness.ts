@@ -63,6 +63,31 @@ const DRIVERS = [
   "pi",
 ];
 
+/** Настройки сервера, при которых прогон не дойдёт до настоящих моделей. */
+export const disabledProviders = Object.fromEntries(
+  DRIVERS.map((name) => [name, { driver: name, enabled: false }]),
+);
+
+/** HTTP- и WebSocket-клиент к серверу по адресу `origin`. */
+export const connect = Effect.fn("e2e.connect")(function* (origin: string, token: string) {
+  const headers = { authorization: `Bearer ${token}` };
+  const http = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
+  const { ticket } = yield* http.auth.webSocketTicket({ headers });
+  const protocol = yield* Layer.build(
+    RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(
+        Socket.layerWebSocket(
+          `${origin.replace("http", "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
+        ),
+      ),
+      Layer.provide(NodeSocket.layerWebSocketConstructor),
+      Layer.provide(RpcSerialization.layerJson),
+    ),
+  );
+  const rpc = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
+  return { headers, http, rpc };
+});
+
 /** Сервер на базе `<root>/t3` с домашней папкой `<root>/home` и единственным провайдером. */
 export const startServer = Effect.fn("e2e.startServer")(function* (
   root: string,
@@ -77,13 +102,12 @@ export const startServer = Effect.fn("e2e.startServer")(function* (
   const baseDir = path.join(root, "t3");
   yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
   yield* fs.makeDirectory(path.join(root, "home"), { recursive: true });
-  // Остальные провайдеры выключены: прогон не должен дойти до настоящих моделей.
   yield* fs.writeFileString(
     path.join(baseDir, "userdata/settings.json"),
     yield* encodeJson({
       defaultModelSelection: { instanceId: driver, model },
       providerInstances: {
-        ...Object.fromEntries(DRIVERS.map((name) => [name, { driver: name, enabled: false }])),
+        ...disabledProviders,
         [driver]: { driver, enabled: true, config: { binaryPath } },
       },
     }),
@@ -126,22 +150,7 @@ export const startServer = Effect.fn("e2e.startServer")(function* (
   const cli = (args: ReadonlyArray<string>) =>
     run(node, ["src/bin.ts", ...args, "--base-dir", baseDir], { cwd: serverDir, env });
   const issued = yield* cli(["auth", "session", "issue", "--token-only", "--label", "e2e"]);
-  const headers = { authorization: `Bearer ${issued.stdout.trim()}` };
-  const origin = `http://127.0.0.1:${port}`;
-  const http = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-  const { ticket } = yield* http.auth.webSocketTicket({ headers });
-  const protocol = yield* Layer.build(
-    RpcClient.layerProtocolSocket().pipe(
-      Layer.provide(
-        Socket.layerWebSocket(
-          `${origin.replace("http", "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
-        ),
-      ),
-      Layer.provide(NodeSocket.layerWebSocketConstructor),
-      Layer.provide(RpcSerialization.layerJson),
-    ),
-  );
-  const rpc = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
+  const { headers, http, rpc } = yield* connect(`http://127.0.0.1:${port}`, issued.stdout.trim());
 
   /** Новый проект в папке `<root>/<title>` и тред в нём. */
   const startThread = Effect.fn("e2e.startThread")(function* (

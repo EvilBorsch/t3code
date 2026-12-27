@@ -158,6 +158,35 @@ describe("resolveBoundEndpoints", () => {
     ]);
   });
 
+  it("skips a proxy VPN's point-to-point tunnel but keeps a WireGuard network", () => {
+    const tunnel = (address: string, netmask: string, cidr: string) => [
+      {
+        address,
+        netmask,
+        family: "IPv4" as const,
+        mac: "00:00:00:00:00:00",
+        internal: false,
+        cidr,
+      },
+    ];
+    expect(
+      resolveBoundEndpoints({
+        platform: "win32",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: {
+          "happ-xray": tunnel("172.19.0.1", "255.255.255.252", "172.19.0.1/30"),
+          "home-wg": tunnel("10.8.0.2", "255.255.255.0", "10.8.0.2/24"),
+          ...INTERFACES,
+        },
+      }),
+    ).toEqual([
+      { kind: "lan", httpBaseUrl: "http://10.8.0.2:3773/" },
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+    ]);
+  });
+
   it("never reports a public address, which would carry the credential over plain HTTP", () => {
     expect(
       resolveBoundEndpoints({

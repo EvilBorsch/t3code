@@ -8,6 +8,7 @@ import {
   isBenchmarkingAddressHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
+  isTunnelMac,
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -185,8 +186,10 @@ const resolveHeadlessConnectionHost = (
   const routableIpv4Entries = eligibleIpv4Entries.filter(
     (entry) => !isBenchmarkingAddressHost(entry.address),
   );
-  const externalIpv4Entries =
-    routableIpv4Entries.length > 0 ? routableIpv4Entries : eligibleIpv4Entries;
+  // Windows перечисляет VPN-туннель раньше сетевой карты, а в локальной сети виден только её адрес.
+  const externalIpv4Entries = (
+    routableIpv4Entries.length > 0 ? routableIpv4Entries : eligibleIpv4Entries
+  ).toSorted((a, b) => Number(isTunnelMac(a.mac)) - Number(isTunnelMac(b.mac)));
   // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
   const externalIpv4 = privateNetworkOnly
     ? (externalIpv4Entries.find((entry) => !isSharedAddressSpaceHost(entry.address)) ??

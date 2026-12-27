@@ -327,6 +327,40 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("advertises the NIC ahead of a VPN tunnel listed first", () =>
+    withHarness(
+      {
+        "happ-xray": [
+          {
+            address: "172.19.0.1",
+            netmask: "255.255.255.252",
+            family: "IPv4",
+            mac: "00:00:00:00:00:00",
+            internal: false,
+            cidr: "172.19.0.1/30",
+          },
+        ],
+        Ethernet: [
+          {
+            address: "192.168.0.10",
+            netmask: "255.255.255.0",
+            family: "IPv4",
+            mac: "f0:2f:74:2e:e5:f3",
+            internal: false,
+            cidr: "192.168.0.10/24",
+          },
+        ],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 3773 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.endpointUrl, "http://192.168.0.10:3773");
+      }),
+    ),
+  );
+
   it.effect("advertises the current LAN address after the network changes", () => {
     const networkInterfaces: Record<
       string,

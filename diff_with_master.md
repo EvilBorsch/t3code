@@ -709,6 +709,22 @@ only the first. Invariants to keep in a merge:
 Tests: the "9router" cases in `OpenCode2Adapter.test.ts`. End to end with the real OpenCode and a stub router:
 `node apps/server/e2e/opencode-router-limit/run.ts`.
 
+## 35. LAN addresses behind a proxy VPN
+
+**Why.** Every machine runs a VPN. Windows lists its tunnel (`happ-xray`, `172.19.0.1/30`) before the NIC, so pairing
+links and routes named an address that only exists on that machine, and a phone on the same Wi-Fi could not connect.
+
+**What.** `isTunnelMac` and `isPointToPointNetmask` in `packages/shared/src/hostClassification.ts`:
+
+- Pairing links (`DesktopServerExposure.ts`, `startupAccess.ts`) take a tunnel (all-zero MAC) only when nothing else is
+  external.
+- Routes sent to clients (`DirectEndpoints.ts`) drop `/30` tunnels, which have no room for another device. WireGuard and
+  Tailscale networks also have an all-zero MAC but reach other devices, so they stay listed.
+
+Tests: "advertises the NIC ahead of a VPN tunnel listed first" (`DesktopServerExposure.test.ts`), "pairs over the NIC
+ahead of a VPN tunnel listed first" (`startupAccess.test.ts`), "skips a proxy VPN's point-to-point tunnel but keeps a
+WireGuard network" (`DirectEndpoints.test.ts`). End to end with the VPN on: `node apps/server/e2e/lan-address/run.ts`.
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.

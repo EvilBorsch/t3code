@@ -133,6 +133,23 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
   ).toBe("http://198.18.0.1:3773");
 });
 
+it("pairs over the NIC ahead of a VPN tunnel listed first", () => {
+  const interfaces = {
+    "happ-xray": [{ ...ipv4("172.19.0.1"), netmask: "255.255.255.252", mac: "00:00:00:00:00:00" }],
+    Ethernet: [{ ...ipv4("192.168.0.10"), mac: "f0:2f:74:2e:e5:f3" }],
+  };
+
+  for (const privateNetworkOnly of [false, true]) {
+    expect(
+      resolveHeadlessConnectionString("0.0.0.0", 3773, {
+        interfaces,
+        privateNetworkOnly,
+        platform: "win32",
+      }),
+    ).toBe("http://192.168.0.10:3773");
+  }
+});
+
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");
