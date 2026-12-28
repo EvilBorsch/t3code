@@ -4,6 +4,7 @@ import {
   threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
+  type ThreadGroupDestination,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   canSnooze,
@@ -51,7 +52,6 @@ import {
   animateSidebarLayoutChanges,
   resolveThreadLastVisitedAt,
   type SidebarSection,
-  type ThreadGroupDestination,
 } from "../Sidebar.logic";
 import {
   SIDEBAR_GROUP_DRAG_OFFSET,
@@ -92,8 +92,8 @@ interface Outline {
 // Lower is more urgent. A status left out, like offline, leaves the heading its count.
 const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   input: 0,
-  action: 0,
   approval: 1,
+  action: 2,
   request: 2,
   limited: 2,
   failed: 3,

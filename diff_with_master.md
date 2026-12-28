@@ -8,7 +8,7 @@
 > This file describes the **current** delta only. Features upstream has since absorbed, or that
 > its rewrites made obsolete, are listed once under _Absorbed or obsolete_ so nobody re-adds them.
 
-**Sync status 2026-12-25:** merged `upstream/main` at `e64f19bac6b` (+365 commits in two merges: GitHub Copilot as a built-in provider, Bitbucket Data Center, user MCP servers started on first use, provider settings on mobile; the `@t3tools/contracts` and Effect barrels are gone, so fork files import their submodules; state migration 182; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-23 at `34313831622` (+420 commits: about 320 fixes and 70 performance changes, telemetry tiers (§19), file links open in a dialog, optional deletion of old tool calls, Cursor SDK 1.7.0 (§30), state migrations 178–181; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-22 at `146d4b690b` (+343 commits, mostly fixes and performance; Claude Opus 5.6 and Sonnet 5.6, Electron 44.13.3, state migration 177; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-21 at `c107b68a91` (+3,782 commits: `/fork` from last reply, `:` local skill expansion in composer, sidebar environment filtering, thread group icons/colors/tints, `Ctrl+Tab` recent-thread switching, `Ctrl+Shift+,/.` reasoning effort shortcuts, interactive Home Screen widgets on mobile, Cohere Transcribe 2 local dictation & M4A voice messages, screen-sharing secret masking & inline pasted API key protection, GitHub PR artifacts view, automatic CLI updates opt-in per environment, per-account quota & reset times, open-thread-at-last-message, agent-arranged sidebar rows, MCP tools on mobile, terminal-opened URLs in thread browser, PR stack merge). Previous sync 2026-12-11 at `726c83dd12` (+519 commits: zero-token scheduled-task gate scripts, redesigned voice composer/settings, launched-thread caller wake, Linked environments out of Labs, Tab-complete default on in Settings → Threads, Antigravity transport/restart recovery & swarm watchdog fixes, Windows child-process cleanup, SQLite WAL & diff worker perf; `shellAbiHash` unchanged at `417655e4d9c16b2f`). Previous sync 2026-12-10 at `cfd39ab7a6` (desktop `0.1.15`, pnpm 12.26 / vite-plus 1.9, Effect 4.2, `apps/mobile-nitro`, thread pop-out windows, subagents panel, Settings → Tools MCP gateway/manager, Read-Aloud speech, upstream standalone PATH `agy update` & `oauth-personal` Keychain limits; `boringSidebarEnabled` returned to upstream default `false`, `autoResumeLimitedThreads` defaulted to `true`), 2026-12-02 at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP), 2026-11-29 at `df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
+**Sync status 2026-12-28:** merged `upstream/main` at `2246697f91` (+862 commits, mostly 731 fixes and 103 performance changes; the provider settings redesign (#65586) replaced `ProviderInstanceCard.tsx`, a Labs toggle folds background updates (§33), agents can read usage limits when allowed, T3 Code Wrapped; state migrations 183–190; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-25 at `e64f19bac6b` (+365 commits in two merges: GitHub Copilot as a built-in provider, Bitbucket Data Center, user MCP servers started on first use, provider settings on mobile; the `@t3tools/contracts` and Effect barrels are gone, so fork files import their submodules; state migration 182; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-23 at `34313831622` (+420 commits: about 320 fixes and 70 performance changes, telemetry tiers (§19), file links open in a dialog, optional deletion of old tool calls, Cursor SDK 1.7.0 (§30), state migrations 178–181; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-22 at `146d4b690b` (+343 commits, mostly fixes and performance; Claude Opus 5.6 and Sonnet 5.6, Electron 44.13.3, state migration 177; `HOT_BUNDLE_COMPAT_SHELL_ABI_HASH` unchanged). Previous sync 2026-12-21 at `c107b68a91` (+3,782 commits: `/fork` from last reply, `:` local skill expansion in composer, sidebar environment filtering, thread group icons/colors/tints, `Ctrl+Tab` recent-thread switching, `Ctrl+Shift+,/.` reasoning effort shortcuts, interactive Home Screen widgets on mobile, Cohere Transcribe 2 local dictation & M4A voice messages, screen-sharing secret masking & inline pasted API key protection, GitHub PR artifacts view, automatic CLI updates opt-in per environment, per-account quota & reset times, open-thread-at-last-message, agent-arranged sidebar rows, MCP tools on mobile, terminal-opened URLs in thread browser, PR stack merge). Previous sync 2026-12-11 at `726c83dd12` (+519 commits: zero-token scheduled-task gate scripts, redesigned voice composer/settings, launched-thread caller wake, Linked environments out of Labs, Tab-complete default on in Settings → Threads, Antigravity transport/restart recovery & swarm watchdog fixes, Windows child-process cleanup, SQLite WAL & diff worker perf; `shellAbiHash` unchanged at `417655e4d9c16b2f`). Previous sync 2026-12-10 at `cfd39ab7a6` (desktop `0.1.15`, pnpm 12.26 / vite-plus 1.9, Effect 4.2, `apps/mobile-nitro`, thread pop-out windows, subagents panel, Settings → Tools MCP gateway/manager, Read-Aloud speech, upstream standalone PATH `agy update` & `oauth-personal` Keychain limits; `boringSidebarEnabled` returned to upstream default `false`, `autoResumeLimitedThreads` defaulted to `true`), 2026-12-02 at `2674f6dcaa` (General Translation v12 tagged-template `gt\`…\``+ catalog tree format, Antigravity usage limits restored via`agy usage --json`requiring`agy`1.5.22+, Grok Build SDK replacing Grok ACP), 2026-11-29 at `df2cbe3961`, 2026-11-25 at `21a96989b0`(upstream reworked telemetry
 defaults: CI detection,`DO_NOT_TRACK`; the fork's opt-in is re-applied, see §19), and
 2026-11-23 at `d1a6c35f73`(desktop`0.1.11`, migrations 103–110, Node `26.13.1`per`engines`). Upstream ships UI i18n (General Translation v12): fork UI strings go
 through ``gt`…` `` / `<T>` / ``msg`…` `` with keys in every locale catalog (`apps/web/src/i18n/translations`,
@@ -66,9 +66,10 @@ and remaining quota visible while working.
 - `ProviderUsageMeter.logic.ts` (+ `.test.ts`) — ordering, badges, expiry. A window whose
   reset has passed renders 0% with "waiting for fresh data" instead of a stale number.
   An account that cannot report (`unavailable`) or a failed probe draws nothing.
-- `settings/ProviderInstanceCard.tsx` — the same rings inline on every enabled provider row
-  (`Session · 42% used · resets in 2h 13m`) and a "Usage limits" section in the provider
-  editor built on upstream's `LimitWindows` bars, placed after upstream's setup section.
+- `settings/ProviderUsageLimits.tsx` — the same rings on every enabled row of the provider list
+  (`ProviderInstanceRow.tsx`; the column is narrow, so ring, badge and percent only) and a "Usage
+  limits" section in the open provider (`ProviderInstanceDetail.tsx`), built on upstream's
+  `LimitWindows` bars and placed after the account rows.
 - `ChatComposer.tsx` passes `selectedProviderStatus` into `ComposerFooterPrimaryActions`
   (`chat/ComposerFooterControls.tsx`) as `usageProvider`; the meter renders first in that
   footer, then the context ring, then the Compact chip and send button. Upstream measures the
@@ -77,7 +78,7 @@ and remaining quota visible while working.
 - Codex can report only a weekly window on some plans (`primary` = 7d, `secondary` null);
   a single `7d` ring is data, not a bug.
 - Usage access (`ProviderInstanceConfig.usageAccess`) defaults to **allowed** unless explicitly
-  set to `"denied"` (`ProviderInstanceRegistry.ts`, `UsageService.ts`, `ProviderInstanceCard.tsx`),
+  set to `"denied"` (`ProviderInstanceRegistry.ts`, `UsageService.ts`, `ProviderInstanceDetail.tsx`),
   so Antigravity, Claude, and OpenCode limit rings work immediately after upgrades without
   manual opt-in (while §14 still ensures providers are contacted only on demand).
 - Mobile keeps upstream's on-demand panel only.
@@ -678,7 +679,9 @@ before a background wakeup that way (#62576), and each reply before a delegated 
 agent that reports after every subagent left a pile of "done with X, waiting for Y" above its result.
 
 **What.** `selectSupersededTurnFoldReportIds` (`packages/shared/src/turnFoldReplies.ts`): a later substantive reply
-folds earlier reports unless they are 1.5 times longer than it. Invariants to keep in a merge:
+folds earlier reports unless they are 1.5 times longer than it. It always applies; upstream's Labs toggle "Fold
+background updates" (`selectSupersededTurnFoldUpdateIds`, `foldBackgroundUpdates`) works on top of it and stays off by
+default. Invariants to keep in a merge:
 
 - The first reply after a steer answers the user and never folds; neither does the reply before the first wake of a
   delegated task.
@@ -725,21 +728,12 @@ Tests: "advertises the NIC ahead of a VPN tunnel listed first" (`DesktopServerEx
 ahead of a VPN tunnel listed first" (`startupAccess.test.ts`), "skips a proxy VPN's point-to-point tunnel but keeps a
 WireGuard network" (`DirectEndpoints.test.ts`). End to end with the VPN on: `node apps/server/e2e/lan-address/run.ts`.
 
-## 36. Upstream fixes taken ahead of the next merge
+## 36. Tests for reverting a turn that links a folder on Windows
 
-Taken one by one on 2026-12-28 with `git cherry-pick`. Take upstream's version of these files at the next merge:
-
-- #65521 remote connections recover faster after a network change
-- #65805 Labs → Keep running in tray
-- #52416 link machines over plain http on a private LAN
-- #66786 a delegated result survives a server restart
-- #66568, #66833 Antigravity turns during compaction, and a message sent as a turn ends
-- #66858 mobile: one slow machine no longer holds up everyone else's threads
-
-**#66901 is adapted, not picked.** Upstream removes a junction the turn made inside its targeted restore (#64940), which
-the fork does not have yet. Here `removeNewLinks` in `GitVcsDriver.ts` runs before the full restore, on Windows only.
-When a merge brings #64940, take upstream's code and keep the "reverting a turn that …" tests of `GitVcsDriver.test.ts`:
-upstream looks for links only when the restore was prepared in advance, and these tests restore without that.
+Upstream's `removeNewLinks` (`GitVcsDriver.ts`) keeps a revert from deleting files behind a junction the turn made. Only
+the tests are fork code: "reverting a turn that …" and "reverting a turn keeps a folder link that was there before it"
+(`GitVcsDriver.test.ts`) run the whole sequence of `CheckpointService` against a real Git for Windows, including staged
+links, which upstream's test does not.
 
 ## Retired fork tests
 

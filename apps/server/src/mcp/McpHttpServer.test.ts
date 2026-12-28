@@ -98,6 +98,7 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as LaunchNotices from "./LaunchNotices.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -1346,6 +1347,8 @@ const layerAllToolkitsTest = Layer.mergeAll(
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
+  Layer.mock(LaunchNotices.LaunchNotices)({}),
+  Sqlite.layerMemory,
   ThreadViewers.layer,
 );
 
