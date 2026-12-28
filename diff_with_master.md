@@ -725,6 +725,22 @@ Tests: "advertises the NIC ahead of a VPN tunnel listed first" (`DesktopServerEx
 ahead of a VPN tunnel listed first" (`startupAccess.test.ts`), "skips a proxy VPN's point-to-point tunnel but keeps a
 WireGuard network" (`DirectEndpoints.test.ts`). End to end with the VPN on: `node apps/server/e2e/lan-address/run.ts`.
 
+## 36. Upstream fixes taken ahead of the next merge
+
+Taken one by one on 2026-12-28 with `git cherry-pick`. Take upstream's version of these files at the next merge:
+
+- #65521 remote connections recover faster after a network change
+- #65805 Labs → Keep running in tray
+- #52416 link machines over plain http on a private LAN
+- #66786 a delegated result survives a server restart
+- #66568, #66833 Antigravity turns during compaction, and a message sent as a turn ends
+- #66858 mobile: one slow machine no longer holds up everyone else's threads
+
+**#66901 is adapted, not picked.** Upstream removes a junction the turn made inside its targeted restore (#64940), which
+the fork does not have yet. Here `removeNewLinks` in `GitVcsDriver.ts` runs before the full restore, on Windows only.
+When a merge brings #64940, take upstream's code and keep the "reverting a turn that …" tests of `GitVcsDriver.test.ts`:
+upstream looks for links only when the restore was prepared in advance, and these tests restore without that.
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.
