@@ -426,16 +426,12 @@ it.layer(NodeServices.layer)("server self update", (it) => {
   );
 
   const stagingFrom = (latest: () => string) => ({
-    policy: {
-      schemaVersion: 1,
-      organization: "Example Corp",
-      limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/" } },
-    } as const,
+    // Форк берёт версии только из своих релизов на GitHub, поэтому зеркала из upstream здесь нет.
     httpClient: releaseHttpClient([], [], undefined, ["1.1.0", "1.2.0"]).pipe(
       HttpClient.transform((response, request) =>
-        request.url.startsWith("https://updates.example.com/latest")
+        request.url.includes("/releases?")
           ? Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response(`version: ${latest()}`)),
+              HttpClientResponse.fromWeb(request, Response.json([{ tag_name: `v${latest()}` }])),
             )
           : response,
       ),
