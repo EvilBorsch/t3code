@@ -485,7 +485,8 @@ describe("EnvironmentProviderSettings instance removal", () => {
       {
         operation: "upsert",
         instanceId: customId,
-        instance: { driver, displayName: "Home", usageAccess: "allowed" },
+        // В форке доступ к лимитам включён по умолчанию, поэтому первое нажатие его выключает.
+        instance: { driver, displayName: "Home", usageAccess: "denied" },
       },
       {},
     );
