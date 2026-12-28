@@ -826,6 +826,10 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
+// Миллисекунды: дата коммита хранит только секунды, а ссылку, созданную сразу после снимка, нужно
+// отличить от созданной прямо перед ним.
+const CAPTURED_AT_TRAILER = "T3-Captured-At";
+const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -1301,6 +1305,111 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const excludeNulFiles = ":(exclude,icase,glob)**/nul";
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
+
+  // Callers set core.quotePath: it keeps the output ASCII, so a chunk boundary cannot split a
+  // character.
+  const streamLines = (
+    operation: string,
+    cwd: string,
+    args: ReadonlyArray<string>,
+    onLine: (line: string) => void,
+  ) => {
+    let pending = "";
+    return vcsProcess
+      .run({
+        operation,
+        command: "git",
+        cwd,
+        args,
+        env: { GIT_OPTIONAL_LOCKS: "0" },
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+        onStdoutChunk: (chunk) => {
+          const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
+          pending = lines.pop() ?? "";
+          lines.forEach(onLine);
+        },
+      })
+      .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
+  };
+
+  /**
+   * Git for Windows считает файлы за junction файлами самого репозитория: откат удалил бы и
+   * перезаписал оригиналы. Поэтому ссылки, созданные после снимка, убираются до работы git.
+   */
+  const removeNewLinks = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    commitOid: string,
+    scope: ReadonlyArray<string>,
+  ) {
+    const entries = new Set<string>();
+    const addWithParents = (line: string) => {
+      let entry = unquoteGitPatchPath(line).replace(/\/$/, "");
+      while (entry !== "" && entry !== "." && !entries.has(entry)) {
+        entries.add(entry);
+        entry = path.dirname(entry);
+      }
+    };
+    const list = (...args: ReadonlyArray<string>) =>
+      streamLines(
+        operation,
+        cwd,
+        [...longPaths, "-c", "core.quotePath=true", ...args, "--", ...scope],
+        addWithParents,
+      );
+    // Всё, что изменят restore и clean.
+    yield* list(
+      "diff-index",
+      "--name-only",
+      "--relative",
+      "--no-renames",
+      "--ignore-submodules=dirty",
+      commitOid,
+    );
+    yield* list("ls-files", "--others", "--exclude-standard", "--directory");
+
+    const links = (yield* Effect.forEach(
+      [...entries].toSorted((a, b) => a.length - b.length),
+      (entry) => {
+        const linkPath = path.join(cwd, entry);
+        return fileSystem.lstat(linkPath).pipe(
+          Effect.map(({ type, birthtime }) =>
+            type === "SymbolicLink" ? [{ linkPath, birthtime }] : [],
+          ),
+          Effect.orElseSucceed(() => []),
+        );
+      },
+      { concurrency: 32 },
+    )).flat();
+    if (links.length === 0) return;
+
+    const { stdout: commit } = yield* execute({
+      operation,
+      cwd,
+      args: ["-c", "log.showSignature=false", "log", "--no-walk", "--format=%ct%n%B", commitOid],
+    });
+    // Без точного времени берётся начало секунды: ошибочно оставленная ссылка потеряет файлы.
+    const capturedAt = Number(
+      CAPTURED_AT_TRAILER_PATTERN.exec(commit)?.[1] ?? `${commit.split("\n", 1)[0]}000`,
+    );
+    for (const { linkPath, birthtime } of links) {
+      if (!Option.exists(birthtime, (madeAt) => madeAt.getTime() >= capturedAt)) continue;
+      // force: ссылка внутри уже убранной ссылки больше не существует.
+      yield* fileSystem.remove(linkPath, { force: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation,
+              command: "git restore",
+              cwd,
+              exitCode: 0,
+              detail: `Could not remove a folder link made since the checkpoint: ${cause.message}`,
+            }),
+        ),
+      );
+    }
+  });
 
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
   const readHeadMoves = (cwd: string) =>
@@ -2129,32 +2238,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
           // outside ignored workspaces so case-only renames do not collide and sparse indexes
           // stay collapsed.
-          // core.quotePath keeps both listings ASCII, so a chunk boundary cannot split a character.
-          const streamLines = (args: ReadonlyArray<string>, onLine: (line: string) => void) => {
-            let pending = "";
-            return vcsProcess
-              .run({
-                operation,
-                command: "git",
-                cwd: input.cwd,
-                args,
-                env: { GIT_OPTIONAL_LOCKS: "0" },
-                maxOutputBytes: 1,
-                outputMode: "truncate",
-                onStdoutChunk: (chunk) => {
-                  const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
-                  pending = lines.pop() ?? "";
-                  lines.forEach(onLine);
-                },
-              })
-              .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
-          };
           let ignoredPaths: Set<string> | undefined;
           if (!workspaceIgnored) {
             // Lists committed ignored paths too, so it streams rather than buffering.
             const paths = new Set<string>();
             ignoredPaths = paths;
             yield* streamLines(
+              operation,
+              input.cwd,
               [
                 "-c",
                 "core.quotePath=true",
@@ -2233,7 +2324,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               diff.stdout.split("\n").forEach(collect);
             } else {
               // Stream so a large import of ordinary files is never buffered; only ignored ones are kept.
-              yield* streamLines(diffArgs, collect);
+              yield* streamLines(operation, input.cwd, diffArgs, collect);
             }
             if (additions.length > 0) {
               const updates: Array<string> = [];
@@ -2550,6 +2641,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             detail: "git write-tree returned an empty tree oid.",
           });
         }
+        const treeWrittenAt = yield* Clock.currentTimeMillis;
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.
         if (
           previousTree !== undefined &&
@@ -2720,8 +2812,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
-          headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
+        const message = `t3 checkpoint ref=${input.checkpointRef}\n\n${CAPTURED_AT_TRAILER}: ${treeWrittenAt}${
+          headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
@@ -3078,6 +3170,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           args: [...longPaths, "reset", "--quiet", "--", ...scope],
         });
       });
+      if (hostPlatform === "win32") {
+        yield* removeNewLinks(operation, input.cwd, commitOid, scope);
+      }
       let mutationStarted = false;
       const onSpawn = () => {
         mutationStarted = true;

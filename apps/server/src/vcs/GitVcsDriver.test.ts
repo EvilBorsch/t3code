@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink cannot make a Windows junction.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -2605,6 +2607,105 @@ const makeMeteredDriver = Effect.fn("test.makeMeteredDriver")(function* (exitCod
     Effect.provideService(VcsProcess.VcsProcess, process),
   );
 });
+
+const FOLDER_LINK_REF = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/link/ordinal/0");
+
+const makeFolderLinkFixture = Effect.fn("test.makeFolderLinkFixture")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const driver = yield* GitVcsDriver.makeVcsDriverShape();
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-folder-link-" });
+  const cwd = path.join(root, "repo");
+  const skills = path.join(cwd, "skills");
+  const shared = path.join(root, "shared");
+  yield* fileSystem.makeDirectory(cwd);
+  yield* fileSystem.makeDirectory(shared);
+  yield* fileSystem.writeFileString(path.join(shared, "review.md"), "shared review\n");
+  yield* fileSystem.writeFileString(path.join(shared, "deploy.md"), "shared deploy\n");
+  const git = (...args: ReadonlyArray<string>) => driver.execute({ operation: "test", cwd, args });
+  yield* git("init");
+  yield* git("config", "user.email", "test@test.com");
+  yield* git("config", "user.name", "Test");
+  yield* git("config", "core.autocrlf", "false");
+  yield* fileSystem.writeFileString(path.join(cwd, "readme.md"), "project\n");
+  return {
+    cwd,
+    skills,
+    shared,
+    git,
+    driver,
+    linkSkills: Effect.promise(() => NodeFSP.symlink(shared, skills, "junction")),
+    isLink: Effect.promise(() => NodeFSP.lstat(skills)).pipe(
+      Effect.map((info) => info.isSymbolicLink()),
+    ),
+    read: (...file: Array<string>) => fileSystem.readFileString(path.join(...file)),
+  };
+});
+
+it.live.each([
+  { turn: "links a new folder", project: false, staged: false },
+  { turn: "links a new folder and stages its files", project: false, staged: true },
+  { turn: "replaces a project folder with a link", project: true, staged: false },
+  { turn: "replaces a project folder with a link and stages it", project: true, staged: true },
+])("reverting a turn that $turn keeps the linked files", ({ project, staged }) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { cwd, skills, shared, git, driver, linkSkills, read } = yield* makeFolderLinkFixture();
+    if (project) {
+      yield* fileSystem.makeDirectory(skills);
+      yield* fileSystem.writeFileString(path.join(skills, "review.md"), "project review\n");
+    }
+    yield* git("add", ".");
+    yield* git("commit", "-m", "initial");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: FOLDER_LINK_REF });
+
+    yield* fileSystem.remove(skills, { recursive: true, force: true });
+    yield* linkSkills;
+    if (staged) yield* git("add", "-A");
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef: FOLDER_LINK_REF }),
+    );
+    assert.strictEqual(yield* read(shared, "review.md"), "shared review\n");
+    assert.strictEqual(yield* read(shared, "deploy.md"), "shared deploy\n");
+    if (project) {
+      assert.deepStrictEqual(yield* fileSystem.readDirectory(skills), ["review.md"]);
+      assert.strictEqual(yield* read(skills, "review.md"), "project review\n");
+    } else {
+      assert.isFalse(yield* fileSystem.exists(skills));
+    }
+    assert.strictEqual((yield* git("status", "--porcelain")).stdout, "");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live("reverting a turn keeps a folder link that was there before it", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { cwd, skills, shared, git, driver, linkSkills, isLink, read } =
+      yield* makeFolderLinkFixture();
+    yield* linkSkills;
+    yield* git("add", ".");
+    yield* git("commit", "-m", "initial");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: FOLDER_LINK_REF });
+
+    yield* fileSystem.writeFileString(path.join(cwd, "readme.md"), "edited by the turn\n");
+    yield* fileSystem.writeFileString(path.join(skills, "review.md"), "edited by the turn\n");
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef: FOLDER_LINK_REF }),
+    );
+    assert.isTrue(yield* isLink);
+    assert.strictEqual(yield* read(cwd, "readme.md"), "project\n");
+    assert.strictEqual(yield* read(shared, "deploy.md"), "shared deploy\n");
+    // Только Git for Windows видит файлы за ссылкой и возвращает правки хода в них.
+    assert.strictEqual(
+      yield* read(shared, "review.md"),
+      (yield* HostProcess.Platform) === "win32" ? "shared review\n" : "edited by the turn\n",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
 
 it.effect("GitVcsDriver meters each git command once under its operation", () =>
   Effect.gen(function* () {
