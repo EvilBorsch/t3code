@@ -258,6 +258,45 @@ describe("EnvironmentProviderSettings routing", () => {
     expect(retainedBackgroundScopes(environmentId)).toEqual([]);
   });
 
+  it("shows how much of each limit is used in the provider list and in the open provider", async () => {
+    await setup();
+    const resetsAt = "2100-01-01T00:00:00.000Z";
+    await setProviders([
+      {
+        ...provider(),
+        usageLimits: {
+          checkedAt: "2026-07-24T12:00:00.000Z",
+          windows: [
+            {
+              id: "primary",
+              kind: "session",
+              label: "Session",
+              usedPercent: 42,
+              windowDurationMins: 300,
+              resetsAt,
+            },
+            {
+              id: "secondary",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 78,
+              windowDurationMins: 10_080,
+              resetsAt,
+            },
+          ],
+        },
+      },
+    ]);
+    await using _screen = await render(panel());
+
+    await expect
+      .element(page.getByRole("button", { name: /Codex.*Session, 42% used.*Weekly, 78% used/ }))
+      .toBeVisible();
+    await expect.element(page.getByText("42%", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Usage limits" })).toBeVisible();
+    await expect.element(page.getByText("22% left")).toBeVisible();
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
