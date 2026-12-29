@@ -93,14 +93,16 @@ export interface IssuedBearerSession {
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
 const MCP_CLIENT_SUBJECT = "mcp-client";
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
+// Форк: спаренные устройства и связи между машинами живут, пока их не отзовут.
+const UNTIL_REVOKED = Duration.days(36_500);
 // A peer link's session moves back out to its full lifetime when a call finds it this far
-// short, so a used link never expires and a busy one writes at most once per step.
+// short, so a busy link writes at most once per step.
 const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 
 // A device pairing with its DPoP key renews the session itself, so the token can be short and
-// the device stays signed in while used. One idle for the whole window pairs again.
+// the device stays signed in until it is revoked.
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
-const RENEWABLE_SESSION_WINDOW = Duration.days(30);
+const RENEWABLE_SESSION_WINDOW = UNTIL_REVOKED;
 const PAIRING_LINK_SUBJECT = "one-time-token";
 
 // T3 Connect logins last 50 to 60 minutes, so apps that signed in together do not all ask the relay
@@ -1731,7 +1733,7 @@ export const make = Effect.gen(function* () {
   ) {
     const now = yield* DateTime.now;
     const renewed = DateTime.add(now, {
-      milliseconds: Duration.toMillis(MCP_CLIENT_SESSION_TTL),
+      milliseconds: Duration.toMillis(UNTIL_REVOKED),
     });
     if (DateTime.distance(expiresAt, renewed).pipe(Duration.isLessThan(PEER_LINK_RENEWAL_STEP))) {
       return DateTime.toUtc(expiresAt);
@@ -1803,7 +1805,7 @@ export const make = Effect.gen(function* () {
         subject: MCP_CLIENT_SUBJECT,
         method: "bearer-access-token",
         scopes: mcpClientScopes(input.access),
-        ttl: MCP_CLIENT_SESSION_TTL,
+        ttl: input.peerLink ? UNTIL_REVOKED : MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         peerLink: input.peerLink,
         client: { ...input.client, label: input.label, deviceType: "bot" },

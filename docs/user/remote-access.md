@@ -47,7 +47,7 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
 - **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
-- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
+- **Session lifetime**: Paired phones and desktop apps stay signed in until you revoke them in **Settings → Sharing & access**, so revoke a device you lose. A browser pairs again after 30 days.
 
 ### Reach one machine several ways
 
@@ -105,7 +105,7 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
 1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
-2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
+2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links last until you revoke them in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.

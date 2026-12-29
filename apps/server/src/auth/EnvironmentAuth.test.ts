@@ -320,7 +320,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
-    it.effect("renews a pairing-link DPoP session in place while its device keeps using it", () =>
+    it.effect("keeps a paired device signed in, even unused, until it is revoked", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
@@ -355,8 +355,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(paired.expires_in).toBe(60 * 60);
         const { sessionId } = yield* sessions.verify(paired.access_token);
         const pairedAt = (yield* DateTime.now).epochMilliseconds;
+        const day = 24 * 60 * 60 * 1000;
         // Listed for the whole renewal window, so an idle device can still be revoked.
-        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 30 * 24 * 60 * 60 * 1000);
+        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 36_500 * day);
 
         yield* TestClock.adjust("20 days");
         const replay = new EnvironmentAuth.ServerAuthInvalidCredentialError({
@@ -366,7 +367,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           .renewAccessToken(paired.access_token, key.thumbprint, Effect.fail(replay))
           .pipe(Effect.flip);
         expect(rejected).toBe(replay);
-        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 30 * 24 * 60 * 60 * 1000);
+        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 36_500 * day);
 
         const renewed = yield* serverAuth.renewAccessToken(
           paired.access_token,
@@ -376,7 +377,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(renewed.scope).toBe("orchestration:read");
         const verified = yield* sessions.verify(renewed.access_token);
         expect(verified.sessionId).toBe(sessionId);
-        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 50 * 24 * 60 * 60 * 1000);
+        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 36_520 * day);
 
         const refused = (token: string, thumbprint: string) =>
           serverAuth
@@ -415,12 +416,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           credentialFailureReason: "session_revoked",
         });
 
-        // Idle past the window, the device pairs again.
+        // Idle for more than a year, the device still signs in without pairing again.
         const idle = yield* pair(key.thumbprint);
-        yield* TestClock.adjust("31 days");
-        expect(yield* refused(idle.access_token, key.thumbprint)).toMatchObject({
-          _tag: "ServerAuthInvalidCredentialError",
-          credentialFailureReason: "session_expired",
+        yield* TestClock.adjust("400 days");
+        const returned = yield* serverAuth.renewAccessToken(
+          idle.access_token,
+          key.thumbprint,
+          Effect.void,
+        );
+        expect(returned.expires_in).toBe(60 * 60);
+        expect(yield* sessions.verify(returned.access_token)).toMatchObject({
+          method: "dpop-access-token",
         });
         expect(
           yield* serverAuth
@@ -477,7 +483,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
-    it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
+    it.effect("keeps a peer link until it is revoked, and expires other MCP clients", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const day = 24 * 60 * 60 * 1000;
@@ -513,29 +519,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
         // Within a day of its full lifetime, a call leaves the session row alone.
         yield* TestClock.adjust("12 hours");
-        expect(yield* use(used)).toBe(issuedAt + 30 * day);
-        expect(yield* listedExpiry(used)).toBe(issuedAt + 30 * day);
+        expect(yield* use(used)).toBe(issuedAt + 36_500 * day);
+        expect(yield* listedExpiry(used)).toBe(issuedAt + 36_500 * day);
 
         yield* TestClock.adjust("468 hours");
-        expect(yield* use(used)).toBe(issuedAt + 50 * day);
-        expect(yield* listedExpiry(used)).toBe(issuedAt + 50 * day);
+        expect(yield* use(used)).toBe(issuedAt + 36_520 * day);
+        expect(yield* listedExpiry(used)).toBe(issuedAt + 36_520 * day);
         expect(yield* use(outside)).toBeNull();
         expect(yield* listedExpiry(outside)).toBe(issuedAt + 30 * day);
         expect(yield* serverAuth.revokeSession(revoked.sessionId)).toBe(true);
         expect(yield* use(revoked)).toBe("refused");
 
-        // Day 40: past the token's own 30 days, so only the renewal keeps the used link.
-        yield* TestClock.adjust("20 days");
-        expect(yield* use(used)).toBe(issuedAt + 70 * day);
-        expect(yield* use(idle)).toBe("refused");
+        // Day 420: the idle link still works, the outside client ended after 30 days.
+        yield* TestClock.adjust("400 days");
+        expect(yield* use(used)).toBe(issuedAt + 36_920 * day);
+        expect(yield* use(idle)).toBe(issuedAt + 36_920 * day);
         expect(yield* use(outside)).toBe("refused");
         expect(yield* use(revoked)).toBe("refused");
-        expect(yield* listedExpiry(idle)).toBeUndefined();
+        expect(yield* listedExpiry(outside)).toBeUndefined();
         expect(yield* listedExpiry(revoked)).toBeUndefined();
-
-        // Renewed links still end 30 days after their last use.
-        yield* TestClock.adjust("30 days");
-        expect(yield* use(used)).toBe("refused");
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 

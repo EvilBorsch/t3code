@@ -735,6 +735,17 @@ the tests are fork code: "reverting a turn that …" and "reverting a turn keeps
 (`GitVcsDriver.test.ts`) run the whole sequence of `CheckpointService` against a real Git for Windows, including staged
 links, which upstream's test does not.
 
+## 37. Paired devices and machine links do not expire
+
+**Why.** Upstream ends a paired device or a machine link after 30 idle days, and it has to be paired again.
+
+**What.** `UNTIL_REVOKED` (100 years) in `apps/server/src/auth/EnvironmentAuth.ts` replaces both 30-day windows. Sessions
+that are still valid move to it the next time they renew. Browser cookies, outside MCP agents, T3 Connect and the
+one-hour access tokens keep upstream's lifetimes; revoking works as before.
+
+Tests: "keeps a paired device signed in …" and "keeps a peer link until …" (`EnvironmentAuth.test.ts`). End to
+end with a shifted clock: `node apps/server/e2e/session-lifetime/run.ts`.
+
 ## Retired fork tests
 
 Titles of fork tests removed on purpose; `scripts/fork-check.ts` reads this section and does not report them.
